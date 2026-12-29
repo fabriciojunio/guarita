@@ -54,7 +54,7 @@ src/guarita/
   agente.py     laço do assistente, nas duas versões
   deteccao.py   regras de detecção sobre o log de auditoria
 tests/
-  test_ataques.py   os seis ataques, vulnerável e defendido
+  test_ataques.py   os nove ataques, vulnerável e defendido
   test_unidades.py  busca, saída, hash e conversão do Ollama
   test_deteccao.py  regras de detecção, inclusive sobre a auditoria real dos ataques
 ```
