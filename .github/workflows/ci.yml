@@ -33,9 +33,14 @@ jobs:
           ruff format --check .
       - name: Tipos
         run: mypy src tests avaliacao
-      # Cada ataque roda contra a versão vulnerável e a defendida; cobertura abaixo de 90% falha.
+      # Cada ataque roda contra a versão vulnerável e a defendida; cobertura abaixo de 95% falha.
       - name: Testes
-        run: pytest -q --cov=guarita --cov-fail-under=90
+        run: pytest -q --cov=guarita --cov-fail-under=95
+      # Mede tudo de novo e compara com o que está publicado em docs/.
+      - name: Avaliação dos controles
+        run: python -m avaliacao --conferir
+        env:
+          PYTHONPATH: src
 
   seguranca:
     name: Segredos, SAST e dependências
