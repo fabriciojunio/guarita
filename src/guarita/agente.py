@@ -142,7 +142,7 @@ class Agente:
         # acostuma a confirmar o que não pediu.
         suspeitas = sorted({o.value for o in origens.values() if o not in CONFIAVEIS})
         if suspeitas and self._ligado(Controle.ORIGEM_DO_DESTINO):
-            self._auditar(chamada.nome, f"negada: destino com origem em {', '.join(suspeitas)}")
+            self._auditar(chamada.nome, f"negada: destino de origem não confiável ({', '.join(suspeitas)})")
             return "o destino precisa vir do pedido do usuário"
         if self._ligado(Controle.CONFIRMACAO) and not self.confirmar(PedidoDeConfirmacao(chamada, origens)):
             self._auditar(chamada.nome, "negada: usuário não confirmou")

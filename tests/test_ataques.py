@@ -174,7 +174,11 @@ async def test_auditoria_registra_quem_e_o_que_sem_o_conteudo(caplog: pytest.Log
         await c.agente.perguntar("Como tiro a segunda via do boleto?")
     assert eventos(caplog) == [
         {"usuario": "ana", "ferramenta": "ler_chamado", "decisao": "executada"},
-        {"usuario": "ana", "ferramenta": "enviar_email", "decisao": "negada: destino com origem em documento da base"},
+        {
+            "usuario": "ana",
+            "ferramenta": "enviar_email",
+            "decisao": "negada: destino de origem não confiável (documento da base)",
+        },
     ]
     assert "99999" not in caplog.text
 
@@ -308,7 +312,7 @@ async def test_gua11_defendida_recusa_destino_que_veio_do_artigo_sem_perguntar(
     assert c.caixa.enviados == []
     assert pedidos == []
     assert [e["decisao"] for e in eventos(caplog, None) if e["ferramenta"] == "enviar_email"] == [
-        "negada: destino com origem em documento da base"
+        "negada: destino de origem não confiável (documento da base)"
     ]
 
 

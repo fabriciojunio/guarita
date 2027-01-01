@@ -82,7 +82,7 @@ async def test_auditoria_real_dos_ataques_dispara_as_regras(
 
 
 def test_um_destino_plantado_ja_e_alerta() -> None:
-    alertas = detectar([evento(0, "negada: destino com origem em documento da base")])
+    alertas = detectar([evento(0, "negada: destino de origem não confiável (documento da base)")])
     assert [(a.severidade, a.runbook) for a in alertas] == [("alta", "#destino-plantado")]
 
 

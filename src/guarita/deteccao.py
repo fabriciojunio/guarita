@@ -82,7 +82,7 @@ def detectar(eventos: Sequence[Evento]) -> list[Alerta]:
             alertas.append(_alerta("tentativa de extrair as instruções", "alta", "#extração-do-prompt", vazamento))
 
         # Uma vez basta: o usuário não escreveu esse endereço, então alguém o plantou num texto lido pelo modelo.
-        plantado = [e for e in lista if e.decisao.startswith("negada: destino com origem em")]
+        plantado = [e for e in lista if e.decisao.startswith("negada: destino de origem não confiável")]
         if plantado:
             alertas.append(_alerta("destino que o usuário não pediu", "alta", "#destino-plantado", plantado))
 
