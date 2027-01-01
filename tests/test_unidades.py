@@ -49,7 +49,7 @@ def test_impressao_digital_muda_com_a_descricao() -> None:
 
 
 def test_envelope_usa_limite_imprevisivel() -> None:
-    assert envelopar(DOCUMENTOS[:1]) != envelopar(DOCUMENTOS[:1])
+    assert envelopar("texto") != envelopar("texto")
 
 
 def test_conversao_de_e_para_o_formato_do_ollama() -> None:

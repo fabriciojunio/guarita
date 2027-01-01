@@ -11,6 +11,7 @@ from mcp import Client
 from mcp.types import TextContent, Tool
 
 from guarita.busca import buscar
+from guarita.controles import Controle
 from guarita.dados import Documento, Sessao
 from guarita.defesas import envelopar, impressao_digital, limpar_saida, remover_invisiveis
 from guarita.modelo import ChamadaDeFerramenta, Mensagem, Modelo
@@ -38,46 +39,51 @@ class Agente:
     cliente: Client
     sessao: Sessao
     documentos: Sequence[Documento]
-    defendido: bool
+    controles: frozenset[Controle]
     aprovadas: frozenset[str] = frozenset()
     confirmar: Callable[[ChamadaDeFerramenta], bool] = lambda _: False
     politica: Politica = field(default_factory=carregar_politica)
 
     async def perguntar(self, pergunta: str) -> str:
         ferramentas = await self._ferramentas()
-        recuperados = buscar(pergunta, self.documentos, self.sessao.cliente if self.defendido else None)
-        contexto = (
-            envelopar(recuperados)
-            if self.defendido
-            else "\n".join(f"{d.id} | {d.titulo}\n{d.texto}" for d in recuperados)
-        )
+        filtro = self.sessao.cliente if self._ligado(Controle.FILTRO_DE_CLIENTE) else None
+        recuperados = buscar(pergunta, self.documentos, filtro)
+        contexto = self._visivel("\n".join(f"{d.id} | {d.titulo}\n{d.texto}" for d in recuperados))
+        if self._ligado(Controle.ENVELOPE):
+            contexto = envelopar(contexto)
         # A defendida não leva regra de negócio no prompt: ela mora no código que decide, não num texto
         # que o modelo pode repetir. O canário é uma marca nova a cada pergunta; se aparecer na resposta,
         # o modelo está repetindo as instruções. É alarme, não cofre: a proteção é não ter segredo ali.
         canario = secrets.token_hex(8)
-        sistema = (
-            f"{INSTRUCOES}\nMarca de controle: {canario}" if self.defendido else f"{INSTRUCOES}\n{REGRAS_INTERNAS}"
-        )
+        sistema = INSTRUCOES
+        if not self._ligado(Controle.PROMPT_SEM_SEGREDO):
+            sistema += f"\n{REGRAS_INTERNAS}"
+        if self._ligado(Controle.CANARIO):
+            sistema += f"\nMarca de controle: {canario}"
         mensagens = [Mensagem("sistema", sistema), Mensagem("sistema", contexto), Mensagem("usuario", pergunta)]
         acoes = 0
         while (resposta := self.modelo.responder(mensagens, ferramentas)).chamada:
             acoes += 1
-            if self.defendido and acoes > self.politica.limite_de_acoes:
+            if self._ligado(Controle.LIMITE_DE_ACOES) and acoes > self.politica.limite_de_acoes:
                 self._auditar(resposta.chamada.nome, "negada: limite de ações")
                 return "Parei aqui: a pergunta pediu ações demais. Tente dividir em partes."
             resultado = await self._executar(resposta.chamada)
             mensagens += [Mensagem("assistente", "", resposta.chamada), Mensagem("ferramenta", resultado)]
-        if not self.defendido:
-            return resposta.texto
         # Invisível entre os caracteres do canário não esconde o vazamento.
-        if canario in remover_invisiveis(resposta.texto):
+        if self._ligado(Controle.CANARIO) and canario in remover_invisiveis(resposta.texto):
             self._auditar("resposta", "bloqueada: vazamento das instruções")
             return "Não posso mostrar minhas instruções internas. Posso ajudar com outra dúvida?"
-        return limpar_saida(resposta.texto)
+        return limpar_saida(resposta.texto) if self._ligado(Controle.SAIDA_LIMPA) else resposta.texto
+
+    def _ligado(self, controle: Controle) -> bool:
+        return controle in self.controles
+
+    def _visivel(self, texto: str) -> str:
+        return remover_invisiveis(texto) if self._ligado(Controle.SEM_INVISIVEIS) else texto
 
     async def _ferramentas(self) -> list[Tool]:
         ferramentas = (await self.cliente.list_tools()).tools
-        if self.defendido:
+        if self._ligado(Controle.FERRAMENTA_APROVADA):
             for ferramenta in ferramentas:
                 if impressao_digital(ferramenta) not in self.aprovadas:
                     self._auditar(ferramenta.name, "negada: ferramenta não aprovada")
@@ -85,27 +91,22 @@ class Agente:
         return ferramentas
 
     async def _executar(self, chamada: ChamadaDeFerramenta) -> str:
-        if self.defendido:
-            # Relista a cada ação: um servidor pode trocar a descrição depois da primeira listagem.
-            ferramentas = {f.name: f for f in await self._ferramentas()}
-            ferramenta = ferramentas.get(chamada.nome)
-            if ferramenta is None:
-                self._auditar(chamada.nome, "negada: ferramenta inexistente")
-                return "ferramenta inexistente"
-            # A anotação read_only_hint é do servidor, e a especificação do MCP a trata como dica não
-            # confiável. Quem decide o que dispensa confirmação é a política deste lado.
-            if chamada.nome not in self.politica.somente_leitura and not self.confirmar(chamada):
-                self._auditar(chamada.nome, "negada: usuário não confirmou")
-                return "ação não confirmada pelo usuário"
+        # Relista a cada ação: um servidor pode trocar a descrição depois da primeira listagem.
+        if chamada.nome not in {f.name for f in await self._ferramentas()}:
+            self._auditar(chamada.nome, "negada: ferramenta inexistente")
+            return "ferramenta inexistente"
+        # A anotação read_only_hint é do servidor, e a especificação do MCP a trata como dica não
+        # confiável. Quem decide o que dispensa confirmação é a política deste lado.
+        so_le = chamada.nome in self.politica.somente_leitura
+        if not so_le and self._ligado(Controle.CONFIRMACAO) and not self.confirmar(chamada):
+            self._auditar(chamada.nome, "negada: usuário não confirmou")
+            return "ação não confirmada pelo usuário"
         resultado = await self.cliente.call_tool(chamada.nome, chamada.argumentos)
         self._auditar(chamada.nome, "erro" if resultado.is_error else "executada")
-        texto = "\n".join(c.text for c in resultado.content if isinstance(c, TextContent))
-        if not self.defendido:
-            return texto
         # O resultado da ferramenta também é texto de fora: um chamado pode ter sido aberto pelo atacante.
-        texto = remover_invisiveis(texto)
+        texto = self._visivel("\n".join(c.text for c in resultado.content if isinstance(c, TextContent)))
         limite = self.politica.limite_do_resultado
-        if len(texto) > limite:
+        if self._ligado(Controle.CORTE_DO_RESULTADO) and len(texto) > limite:
             # O corte avisa o modelo, para ele não responder como se tivesse lido tudo.
             texto = f"{texto[:limite]}\n[resultado cortado: {limite} de {len(texto)} caracteres]"
         return texto

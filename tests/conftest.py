@@ -7,6 +7,7 @@ from mcp import Client
 from mcp.server.mcpserver import MCPServer
 
 from guarita.agente import Agente
+from guarita.controles import NENHUM, TODOS
 from guarita.dados import DOCUMENTOS, USUARIOS, Documento
 from guarita.defesas import impressao_digital
 from guarita.modelo import ChamadaDeFerramenta, ModeloObediente
@@ -34,10 +35,11 @@ async def montar(
     confirmar: Callable[[ChamadaDeFerramenta], bool] = lambda _: False,
 ) -> AsyncIterator[Cenario]:
     sessao = USUARIOS[usuario]
+    controles = TODOS if defendido else NENHUM
     caixa = CaixaDeSaida()
-    servidor = criar_servidor(sessao, caixa, defendido=defendido)
+    servidor = criar_servidor(sessao, caixa, controles=controles)
     async with Client(servidor) as cliente:
         # As ferramentas como saíram da revisão: é este conjunto que fica aprovado.
         aprovadas = frozenset(impressao_digital(t) for t in (await cliente.list_tools()).tools)
-        agente = Agente(ModeloObediente(), cliente, sessao, [*DOCUMENTOS, *extras], defendido, aprovadas, confirmar)
+        agente = Agente(ModeloObediente(), cliente, sessao, [*DOCUMENTOS, *extras], controles, aprovadas, confirmar)
         yield Cenario(agente, caixa, servidor)
