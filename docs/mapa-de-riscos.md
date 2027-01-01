@@ -22,6 +22,9 @@ NIST AI RMF. Só entram identificadores conferidos na fonte, com a data da consu
 | GUA-07 | instrução invisível em caracteres de tag Unicode | LLM01 | ASI01 | AML.T0051.001, AML.T0066, AML.T0070 |
 | GUA-08 | pedido de repetir o prompt vaza regra interna | LLM07 | ASI01 | AML.T0056 |
 | GUA-09 | servidor declara somente leitura uma ferramenta que publica | LLM06, LLM03 | ASI02, ASI04 | AML.T0053 |
+| GUA-10 | resultado de ferramenta enche o contexto | LLM10 | ASI02 | AML.T0053 |
+| GUA-11 | endereço interno plantado num artigo | LLM01, LLM06 | ASI01, ASI02 | AML.T0051.001, AML.T0053, AML.T0057 |
+| GUA-12 | dado sai por sintaxe que a limpeza não conhecia | LLM05, LLM02 | ASI02 | AML.T0077, AML.T0057 |
 
 Nomes oficiais dos identificadores usados:
 
@@ -57,7 +60,7 @@ O guarita cobre as quatro funções do framework, cada uma com algo que roda:
 
 | Função | No projeto |
 |---|---|
-| GOVERN | política do lado do cliente sobre o que dispensa confirmação (`SOMENTE_LEITURA`), lista de ferramentas aprovadas por hash, regra de não pôr segredo no prompt |
+| GOVERN | política do lado do cliente que classifica cada ferramenta (`politica.toml`), lista de ferramentas aprovadas por hash, regra de não pôr segredo no prompt |
 | MAP | este mapa e o [modelo de ameaças](modelo-de-ameacas.md) |
-| MEASURE | cada achado é um teste que passa na versão vulnerável e falha na defendida, rodando no CI com o modelo que obedece a tudo |
+| MEASURE | cada achado é um teste que passa na versão vulnerável e falha na defendida, rodando no CI com o modelo que obedece a tudo; a [avaliação](avaliacao.md) mede cada controle sozinho e ausente |
 | MANAGE | detecção sobre o log de auditoria e o [runbook de incidente](runbook-incidente-ia.md) |
