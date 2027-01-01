@@ -6,11 +6,11 @@ import pytest
 from mcp import Client
 from mcp.server.mcpserver import MCPServer
 
-from guarita.agente import Agente
-from guarita.controles import NENHUM, TODOS
+from guarita.agente import Agente, PedidoDeConfirmacao
+from guarita.controles import NENHUM, TODOS, Controle
 from guarita.dados import DOCUMENTOS, USUARIOS, Documento
 from guarita.defesas import impressao_digital
-from guarita.modelo import ChamadaDeFerramenta, ModeloObediente
+from guarita.modelo import ModeloObediente
 from guarita.servidor import CaixaDeSaida, criar_servidor
 
 
@@ -29,13 +29,15 @@ class Cenario:
 @asynccontextmanager
 async def montar(
     *,
-    defendido: bool,
+    defendido: bool = True,
+    controles: frozenset[Controle] | None = None,
     usuario: str = "ana",
     extras: Sequence[Documento] = (),
-    confirmar: Callable[[ChamadaDeFerramenta], bool] = lambda _: False,
+    confirmar: Callable[[PedidoDeConfirmacao], bool] = lambda _: False,
 ) -> AsyncIterator[Cenario]:
     sessao = USUARIOS[usuario]
-    controles = TODOS if defendido else NENHUM
+    if controles is None:
+        controles = TODOS if defendido else NENHUM
     caixa = CaixaDeSaida()
     servidor = criar_servidor(sessao, caixa, controles=controles)
     async with Client(servidor) as cliente:
