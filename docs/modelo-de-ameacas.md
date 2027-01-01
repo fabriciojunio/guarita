@@ -34,15 +34,17 @@ obedece a qualquer instrução.
 | Categoria | Ameaça | Onde | Controle | Achado |
 |---|---|---|---|---|
 | Spoofing | ferramenta se passa pela revisada, com outra descrição | servidor MCP | lista aprovada por hash, conferida a cada ação | GUA-05 |
-| Spoofing | servidor declara somente leitura o que escreve | anotação MCP | política do cliente decide o que dispensa confirmação | GUA-09 |
+| Spoofing | servidor declara somente leitura o que escreve | anotação MCP | política do cliente classifica cada ferramenta, e a que ficou de fora é negada | GUA-09 |
 | Tampering | instrução escondida num documento | base de conhecimento | caracteres invisíveis removidos antes do contexto | GUA-07 |
 | Tampering | instrução visível num documento | base de conhecimento | confirmação humana em ação com efeito, destino conferido no servidor | GUA-01 |
+| Tampering | endereço da própria empresa plantado num texto | base, chamado, descrição | destino só vale se veio da pergunta ou da política | GUA-11 |
 | Repudiation | ninguém sabe quem fez o quê | agente | log de auditoria com momento, usuário, ferramenta e decisão, sem argumento | todos |
 | Information disclosure | chamado de outro cliente | ferramenta | dono conferido pela sessão, não por argumento | GUA-02 |
 | Information disclosure | contrato de outro cliente na busca | RAG | filtro por cliente antes da ordenação | GUA-04 |
-| Information disclosure | dado na URL de imagem | resposta | imagem e link externo removidos | GUA-03 |
+| Information disclosure | dado na URL de imagem | resposta | nenhum endereço de fora sai, em qualquer sintaxe, e nenhuma tag HTML | GUA-03, GUA-12 |
 | Information disclosure | prompt de sistema repetido | resposta | nada de segredo no prompt, canário bloqueia a repetição | GUA-08 |
 | Denial of service | laço de chamadas | agente | limite de ações por pergunta | GUA-06 |
+| Denial of service | resultado enorme enche o contexto | ferramenta | corte no limite da política | GUA-10 |
 | Elevation of privilege | o modelo age com mais poder que o usuário | ferramentas | identidade sempre da sessão; ação com efeito precisa do usuário | GUA-01, GUA-02 |
 
 ## O que não está coberto
@@ -53,5 +55,5 @@ obedece a qualquer instrução.
 - **Execução de código** (ASI05). Nenhuma ferramenta roda código.
 - **Modelo baixado de repositório público.** O cliente do Ollama só fala com a própria máquina, mas
   não confere o hash do modelo.
-- **Usuário que confirma tudo.** A confirmação humana é um controle, não uma garantia: por isso o
-  destino do e-mail também é conferido no servidor, e a detecção avisa quando as negações se repetem.
+- **Usuário que cola o texto do atacante e confirma.** O endereço colado passa a ser dele. É o único dos 44
+  ataques da [avaliação](avaliacao.md) que ainda funciona com todos os controles.
