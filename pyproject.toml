@@ -1,7 +1,10 @@
 [project]
 name = "guarita"
-version = "0.1.0"
+version = "1.0.0"
 description = "Assistente de suporte com RAG e ferramentas MCP, atacado e defendido"
+license = "MIT"
+license-files = ["LICENSE"]
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = ["mcp==2.3.0"]
 
@@ -19,7 +22,8 @@ select = ["E", "F", "W", "I", "B", "S", "UP", "SIM", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]
+"avaliacao/relatorio.py" = ["E501"] # tabela em markdown não quebra linha
 
 [tool.mypy]
 strict = true
-mypy_path = "src"
+mypy_path = ["src", "."]

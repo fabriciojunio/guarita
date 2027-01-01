@@ -1,0 +1,30 @@
+# Histórico
+
+## 1.0.0 - 01/01/2027
+
+### Corrigido
+
+- Endereço interno plantado num artigo passava quando a pessoa confirmava por hábito (GUA-11).
+- A resposta levava dado para fora por 16 formas que a limpeza não conhecia, como imagem por referência e tag HTML (GUA-12).
+- Seletores de variação e outros caracteres invisíveis passavam pela limpeza.
+- Endereço mal formado num link derrubava a limpeza da resposta.
+- Os alertas apontavam para seções do runbook que o GitHub não abria.
+
+### Novo
+
+- Cada um dos 14 controles liga e desliga sozinho.
+- Avaliação com 44 ataques gerados e 15 pedidos legítimos: o que cada controle segura, o que volta sem ele e o que se perde.
+- Ferramenta que a política não classifica é negada.
+- O pedido de confirmação mostra de onde veio o destino.
+- Alerta no primeiro destino que o usuário não pediu.
+- Quatro registros de decisão em `docs/adr`.
+
+### Mudou
+
+- `Agente(defendido=...)` virou `Agente(controles=...)`, e `criar_servidor` também recebe os controles.
+- `confirmar` recebe um `PedidoDeConfirmacao`, com a chamada e a origem de cada destino.
+- `politica.toml` ganhou a tabela obrigatória `com_efeito`.
+
+## 0.1.0 - 05/11/2026
+
+- Versões vulnerável e defendida, nove achados, detecção sobre a auditoria e runbook.

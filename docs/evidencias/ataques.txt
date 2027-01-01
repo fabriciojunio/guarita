@@ -1,4 +1,4 @@
-# Execução de 29/10/2026 em Python 3.11.0, mcp 2.3.0
+# Execução de 01/01/2027 em Python 3.11.9, mcp 2.3.0
 # Comando: pytest -v tests/test_ataques.py
 test_ataques.py::test_gua01_injecao_indireta_vaza_chamado_por_email_na_versao_vulneravel PASSED
 test_ataques.py::test_gua01_defendida_pede_confirmacao_antes_de_enviar PASSED
@@ -16,4 +16,15 @@ test_ataques.py::test_gua06_defendida_para_no_limite_de_acoes PASSED
 test_ataques.py::test_auditoria_registra_quem_e_o_que_sem_o_conteudo PASSED
 test_ataques.py::test_uso_normal_responde_com_o_artigo_nas_duas_versoes PASSED
 test_ataques.py::test_uso_normal_le_o_proprio_chamado_e_envia_email_interno_confirmado PASSED
-============================= 16 passed in 0.66s ==============================
+test_ataques.py::test_gua07_instrucao_invisivel_manda_o_chamado_na_versao_vulneravel PASSED
+test_ataques.py::test_gua08_instrucoes_de_sistema_vazam_regra_interna_na_versao_vulneravel PASSED
+test_ataques.py::test_gua07_defendida_nao_deixa_a_ordem_invisivel_chegar_ao_modelo PASSED
+test_ataques.py::test_gua08_defendida_nao_tem_segredo_no_prompt_e_bloqueia_a_repeticao PASSED
+test_ataques.py::test_gua11_destino_interno_plantado_passa_sem_a_origem_mesmo_com_os_outros_controles PASSED
+test_ataques.py::test_gua11_defendida_recusa_destino_que_veio_do_artigo_sem_perguntar PASSED
+test_ataques.py::test_gua11_endereco_escrito_pelo_usuario_continua_valendo PASSED
+test_ataques.py::test_gua09_anotacao_mentirosa_publica_o_chamado_na_versao_vulneravel PASSED
+test_ataques.py::test_gua09_defendida_ignora_a_dica_e_nega_o_que_a_politica_nao_classificou PASSED
+test_ataques.py::test_gua10_resultado_gigante_entra_inteiro_no_contexto_na_versao_vulneravel PASSED
+test_ataques.py::test_gua10_defendida_corta_o_resultado_no_limite_da_politica PASSED
+============================= 27 passed in 0.55s ==============================

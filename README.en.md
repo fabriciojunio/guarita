@@ -9,6 +9,23 @@ against the second.
 
 > Simulated data. Customers, people, phone numbers and tickets are fictitious.
 
+## What measuring showed
+
+Each of the 14 controls was switched on and off against 44 attacks, with a user who confirms everything.
+
+- **User confirmation on its own stopped no attack.** Checking where the recipient came from stopped 22.
+- **With every control on, 1 of the 44 gets through:** the person pastes the attacker's text and confirms the send.
+- **The output cleaner left 16 of 28 paths open.** Now none gets through, checked by a real markdown renderer.
+- **One defence was helping the attack.** Removing invisible characters made a pasted address look typed. Only
+  measuring exposed it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/imagens/controles-escuro.svg">
+  <img alt="Bars: how many of the 44 attacks each control stops alone, and how many come back if only that control is missing (labels in Portuguese)" src="docs/imagens/controles-claro.svg">
+</picture>
+
+Full table, pairs of controls and what the defence gets in the way of: [evaluation](docs/avaliacao.md) (Portuguese).
+
 ## The idea
 
 Prompt injection has no definitive fix: text written by an attacker, in a document or in a tool
@@ -26,7 +43,10 @@ The ones kept in the project hold with the model fully hijacked.
 | GUA-06 | Article with 30 chained calls | Limit of 5 actions per question | LLM10 |
 | GUA-07 | Order hidden in Unicode tag characters, invisible to whoever reviews the knowledge base | Invisible characters removed from the context and the answer | LLM01 |
 | GUA-08 | Article asks to repeat the instructions, which held a business rule | No secret in the prompt; a canary blocks the repetition | LLM07 |
-| GUA-09 | Server marks as read-only a tool that publishes | Client-side policy decides what skips confirmation | LLM06, LLM03 |
+| GUA-09 | Server marks as read-only a tool that publishes | Client-side policy classifies every tool; one left out is denied | LLM06, LLM03 |
+| GUA-10 | Huge result fills the model's context | Cut at the policy limit, with a notice to the model | LLM10 |
+| GUA-11 | Article sends the ticket to one of the company's own addresses | Recipient only valid if the user wrote it or the policy knows it | LLM01, LLM06 |
+| GUA-12 | Data leaves through a reference image, an HTML tag or a backslash | No outside address leaves, in any syntax | LLM05, LLM02 |
 
 Every action is also written to an audit log (time, who, which tool, decision), without the
 arguments, which may hold personal data. Detection rules run on it:
@@ -35,8 +55,8 @@ arguments, which may hold personal data. Detection rules run on it:
 python -m guarita.deteccao auditoria.jsonl
 ```
 
-A tool changed after review is a critical alert; an attempt to extract the instructions and three
-denied actions by the same user within ten minutes are high. Each alert points to the section of the
+A tool changed after review is a critical alert. A recipient the user did not ask for, an attempt to extract the
+instructions and three denied actions by the same user within ten minutes are high. Each alert points to the section of the
 [incident runbook](docs/runbook-incidente-ia.md) (Portuguese) that says what to do. The
 [threat model](docs/modelo-de-ameacas.md) and the [risk map](docs/mapa-de-riscos.md), covering OWASP
 LLM, OWASP Agentic, MITRE ATLAS and NIST AI RMF, are in `docs/` (Portuguese).
@@ -50,12 +70,19 @@ src/guarita/
   servidor.py   MCP server with ler_chamado and enviar_email
   modelo.py     model interface, the obedient simulator and the Ollama client
   defesas.py    output cleaning, tool hashing, document envelope
-  agente.py     assistant loop, in both versions
+  origem.py     where an action's recipient came from
+  politica.py   reads and validates the agent policy (politica.toml)
+  controles.py  the 14 controls, each with a switch
+  agente.py     assistant loop
   deteccao.py   detection rules on the audit log
 tests/
-  test_ataques.py   the six attacks, vulnerable and defended
+  test_ataques.py   the twelve findings, vulnerable and defended
+  test_saida.py     28 ways of carrying data out, read as a browser would
+  test_origem.py    did the recipient come from the user or from somewhere else
+  test_avaliacao.py every generated attack and legitimate request, with and without defence
   test_unidades.py  retrieval, output, hashing and Ollama conversion
   test_deteccao.py  detection rules, including on the real audit of the attacks
+avaliacao/          generates the attacks, measures each control and writes docs/avaliacao.md
 ```
 
 ## Running
@@ -66,6 +93,7 @@ Python 3.11 or newer.
 python -m venv .venv
 .venv/bin/pip install --require-hashes --no-deps -r requirements-dev.txt   # on Windows, .venv\Scripts
 .venv/bin/pytest -v
+PYTHONPATH=src .venv/bin/python -m avaliacao   # measures again, under a minute
 ```
 
 To talk to a real model, free and local, install [Ollama](https://ollama.com), pull a model with
@@ -76,7 +104,8 @@ for each injection depends on the model.
 
 ## Pipeline
 
-On every push and pull request: ruff, strict mypy, tests with at least 90% coverage, gitleaks,
+On every push and pull request: ruff, strict mypy, tests with at least 95% coverage, the evaluation
+measured again and compared with the published one, gitleaks,
 Semgrep, pip-audit and a check on commit authorship. Dependencies pinned with hashes
 (`uv pip compile --generate-hashes`), only versions at least 7 days old, and Dependabot with the same
 wait.
@@ -86,4 +115,8 @@ wait.
 - The MCP transport tested is in-process. Over HTTP, the session would come from a validated OAuth
   token, which is not implemented here.
 - Email sending is simulated.
-- The document envelope (`envelopar`) is not counted as a defence, because it was not measured.
+- The attacks use a model that obeys everything. The number says whether a control holds, not how often a real model
+  falls.
+- The document envelope (`envelopar`) does not count as a defence: with this model, its measured effect is zero.
+
+Decisions and what they cost are in [docs/adr](docs/adr) (Portuguese). [MIT](LICENSE) licence.

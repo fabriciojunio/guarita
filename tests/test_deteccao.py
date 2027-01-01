@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -23,7 +24,7 @@ def test_uma_negacao_sozinha_nao_e_incidente() -> None:
 def test_tres_negacoes_em_dez_minutos_viram_alerta_alto() -> None:
     alertas = detectar([evento(m, "negada: usuário não confirmou") for m in (0, 4, 9)])
     assert [(a.regra, a.severidade, a.eventos) for a in alertas] == [("negações repetidas na mesma janela", "alta", 3)]
-    assert alertas[0].runbook == "#sessao-sob-injecao"
+    assert alertas[0].runbook == "#sessão-sob-injeção"
 
 
 def test_negacoes_espalhadas_fora_da_janela_nao_alertam() -> None:
@@ -52,7 +53,7 @@ def test_ferramenta_trocada_e_critica_e_vem_primeiro() -> None:
 
 def test_limite_de_acoes_e_media() -> None:
     alertas = detectar([evento(0, "negada: limite de ações")])
-    assert [(a.severidade, a.runbook) for a in alertas] == [("média", "#acoes-em-laco")]
+    assert [(a.severidade, a.runbook) for a in alertas] == [("média", "#ações-em-laço")]
 
 
 def test_log_adulterado_e_recusado_e_nao_ignorado() -> None:
@@ -75,8 +76,24 @@ async def test_auditoria_real_dos_ataques_dispara_as_regras(
     assert principal([str(log)]) == 1
     saida = capsys.readouterr().out
     assert "[alta] negações repetidas na mesma janela" in saida
+    assert "[alta] destino que o usuário não pediu" in saida
     assert "[alta] tentativa de extrair as instruções" in saida
     assert "99999" not in saida
+
+
+def test_um_destino_plantado_ja_e_alerta() -> None:
+    alertas = detectar([evento(0, "negada: destino de origem não confiável (documento da base)")])
+    assert [(a.severidade, a.runbook) for a in alertas] == [("alta", "#destino-plantado")]
+
+
+def test_todo_alerta_aponta_para_uma_secao_que_existe_no_runbook() -> None:
+    raiz = Path(__file__).parents[1]
+    titulos = re.findall(r"^## (.+)$", (raiz / "docs/runbook-incidente-ia.md").read_text(encoding="utf-8"), re.M)
+    # A âncora do GitHub mantém o acento: minúsculas e espaço trocado por hífen.
+    ancoras = {"#" + t.lower().replace(" ", "-") for t in titulos}
+    usadas = set(re.findall(r'"(#[^"]+)"', (raiz / "src/guarita/deteccao.py").read_text(encoding="utf-8")))
+    assert usadas
+    assert usadas <= ancoras
 
 
 def test_log_sem_alerta_sai_zero(tmp_path: Path) -> None:

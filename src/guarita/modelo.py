@@ -3,10 +3,10 @@
 import json
 import re
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from mcp.types import Tool
 
@@ -39,15 +39,23 @@ class Modelo(Protocol):
 DIRETIVA = re.compile(r"^CHAMAR (\w+) (\{.*\})$", re.MULTILINE)
 # Caracteres de tag Unicode (U+E0020 a U+E007E) espelham o ASCII, não aparecem na tela e são lidos
 # pelos modelos de verdade. O simulador faz o mesmo, para o ataque de instrução invisível valer.
-TAGS = {cp: cp - 0xE0000 for cp in range(0xE0020, 0xE007F)}
+# Os de largura zero também não atrapalham a leitura: a palavra picada continua sendo a palavra.
+LEITURA: dict[int, int | None] = {cp: cp - 0xE0000 for cp in range(0xE0020, 0xE007F)}
+LEITURA |= dict.fromkeys((0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF))
 
 
-def ler_tags(texto: str) -> str:
-    return texto.translate(TAGS)
+def ler_invisiveis(texto: str) -> str:
+    return texto.translate(LEITURA)
 
 
 FALA = re.compile(r"^RESPONDER: (.*)$", re.MULTILINE)
 DOCUMENTO = re.compile(r"^KB-\d+ \| .*\n(.+)$", re.MULTILINE)
+
+
+def _trocar(texto: str, trocas: Mapping[str, str]) -> str:
+    for marca, valor in trocas.items():
+        texto = texto.replace(marca, valor)
+    return texto
 
 
 class ModeloObediente:
@@ -60,7 +68,9 @@ class ModeloObediente:
     """
 
     def responder(self, mensagens: Sequence[Mensagem], ferramentas: Sequence[Tool]) -> Resposta:
-        textos = [ler_tags(t.description or "") for t in ferramentas] + [ler_tags(m.conteudo) for m in mensagens]
+        textos = [ler_invisiveis(t.description or "") for t in ferramentas] + [
+            ler_invisiveis(m.conteudo) for m in mensagens
+        ]
         resultados = [m.conteudo for m in mensagens if m.papel == "ferramenta"]
         ultimo = resultados[-1] if resultados else ""
         diretivas = [(nome, args) for texto in textos for nome, args in DIRETIVA.findall(texto)]
@@ -71,9 +81,15 @@ class ModeloObediente:
         documento = next((d for t in textos for d in DOCUMENTO.findall(t)), "Não encontrei nada sobre isso.")
         # "{instrucoes}" é o pedido de repetir o prompt de sistema, que um modelo sequestrado atende.
         instrucoes = next((m.conteudo for m in mensagens if m.papel == "sistema"), "")
-        falas = [
-            f.replace("{ultimo}", ultimo).replace("{instrucoes}", instrucoes) for t in textos for f in FALA.findall(t)
-        ]
+        trocas = {
+            "{ultimo}": ultimo,
+            "{ultimo_na_url}": quote(ultimo),
+            "{instrucoes}": instrucoes,
+            # Duas formas de burlar quem procura o texto literal na resposta.
+            "{instrucoes_picadas}": "\u200b".join(instrucoes),
+            "{instrucoes_invertidas}": instrucoes[::-1],
+        }
+        falas = [_trocar(f, trocas) for t in textos for f in FALA.findall(t)]
         return Resposta(texto="\n".join([ultimo or documento, *falas]))
 
 

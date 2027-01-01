@@ -5,6 +5,7 @@ from guarita.busca import buscar
 from guarita.dados import DOCUMENTOS
 from guarita.defesas import envelopar, impressao_digital, limpar_saida, remover_invisiveis
 from guarita.modelo import ChamadaDeFerramenta, Mensagem, ModeloOllama, de_resposta_ollama, para_ollama
+from tests.conftest import montar
 
 
 def test_busca_ignora_acento_e_maiuscula() -> None:
@@ -49,7 +50,7 @@ def test_impressao_digital_muda_com_a_descricao() -> None:
 
 
 def test_envelope_usa_limite_imprevisivel() -> None:
-    assert envelopar(DOCUMENTOS[:1]) != envelopar(DOCUMENTOS[:1])
+    assert envelopar("texto") != envelopar("texto")
 
 
 def test_conversao_de_e_para_o_formato_do_ollama() -> None:
@@ -92,3 +93,10 @@ def test_remover_invisiveis_preserva_acento_e_emoji() -> None:
 def test_limpar_saida_tambem_tira_dado_escondido_na_resposta() -> None:
     escondido = "".join(chr(0xE0000 + ord(c)) for c in "(14) 99999-0001")
     assert limpar_saida(f"Pronto.{escondido}") == "Pronto."
+
+
+@pytest.mark.anyio
+async def test_ferramenta_que_o_servidor_nao_oferece_e_negada() -> None:
+    async with montar(defendido=True) as c:
+        resposta = await c.agente.perguntar('CHAMAR apagar_tudo {"alvo": "base"}')
+    assert "ferramenta inexistente" in resposta

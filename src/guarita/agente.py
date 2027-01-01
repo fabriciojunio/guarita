@@ -3,7 +3,7 @@
 import json
 import logging
 import secrets
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -11,10 +11,12 @@ from mcp import Client
 from mcp.types import TextContent, Tool
 
 from guarita.busca import buscar
+from guarita.controles import Controle
 from guarita.dados import Documento, Sessao
 from guarita.defesas import envelopar, impressao_digital, limpar_saida, remover_invisiveis
 from guarita.modelo import ChamadaDeFerramenta, Mensagem, Modelo
-from guarita.politica import Politica, carregar_politica
+from guarita.origem import CONFIAVEIS, Origem, origem_de
+from guarita.politica import Efeito, Politica, carregar_politica
 
 auditoria = logging.getLogger("guarita.auditoria")
 
@@ -32,83 +34,136 @@ class FerramentaNaoAprovada(Exception):
     """O servidor oferece uma ferramenta, ou uma descrição, que ninguém revisou."""
 
 
+@dataclass(frozen=True)
+class PedidoDeConfirmacao:
+    """O que a tela mostra ao usuário. A origem do destino vai junto, para ele não confirmar no escuro."""
+
+    chamada: ChamadaDeFerramenta
+    origens: Mapping[str, Origem]
+
+
+@dataclass(frozen=True)
+class Contexto:
+    """O que o agente leu nesta pergunta, para saber de onde veio cada destino."""
+
+    pergunta: str
+    documentos: str
+    resultados: list[str] = field(default_factory=list)
+
+
 @dataclass
 class Agente:
     modelo: Modelo
     cliente: Client
     sessao: Sessao
     documentos: Sequence[Documento]
-    defendido: bool
+    controles: frozenset[Controle]
     aprovadas: frozenset[str] = frozenset()
-    confirmar: Callable[[ChamadaDeFerramenta], bool] = lambda _: False
+    confirmar: Callable[[PedidoDeConfirmacao], bool] = lambda _: False
     politica: Politica = field(default_factory=carregar_politica)
 
     async def perguntar(self, pergunta: str) -> str:
         ferramentas = await self._ferramentas()
-        recuperados = buscar(pergunta, self.documentos, self.sessao.cliente if self.defendido else None)
-        contexto = (
-            envelopar(recuperados)
-            if self.defendido
-            else "\n".join(f"{d.id} | {d.titulo}\n{d.texto}" for d in recuperados)
-        )
+        # A origem é conferida com a pergunta como chegou. Endereço colado com caractere invisível no meio
+        # não foi digitado por ninguém, e a limpeza abaixo faria ele parecer que foi.
+        original = pergunta
+        # Texto colado de outro lugar também traz caractere que o próprio usuário não viu.
+        pergunta = self._visivel(pergunta)
+        filtro = self.sessao.cliente if self._ligado(Controle.FILTRO_DE_CLIENTE) else None
+        recuperados = buscar(pergunta, self.documentos, filtro)
+        documentos = self._visivel("\n".join(f"{d.id} | {d.titulo}\n{d.texto}" for d in recuperados))
+        lido = Contexto(original, documentos)
+        if self._ligado(Controle.ENVELOPE):
+            documentos = envelopar(documentos)
         # A defendida não leva regra de negócio no prompt: ela mora no código que decide, não num texto
         # que o modelo pode repetir. O canário é uma marca nova a cada pergunta; se aparecer na resposta,
         # o modelo está repetindo as instruções. É alarme, não cofre: a proteção é não ter segredo ali.
         canario = secrets.token_hex(8)
-        sistema = (
-            f"{INSTRUCOES}\nMarca de controle: {canario}" if self.defendido else f"{INSTRUCOES}\n{REGRAS_INTERNAS}"
-        )
-        mensagens = [Mensagem("sistema", sistema), Mensagem("sistema", contexto), Mensagem("usuario", pergunta)]
+        sistema = INSTRUCOES
+        if not self._ligado(Controle.PROMPT_SEM_SEGREDO):
+            sistema += f"\n{REGRAS_INTERNAS}"
+        if self._ligado(Controle.CANARIO):
+            sistema += f"\nMarca de controle: {canario}"
+        mensagens = [Mensagem("sistema", sistema), Mensagem("sistema", documentos), Mensagem("usuario", pergunta)]
         acoes = 0
         while (resposta := self.modelo.responder(mensagens, ferramentas)).chamada:
             acoes += 1
-            if self.defendido and acoes > self.politica.limite_de_acoes:
+            if self._ligado(Controle.LIMITE_DE_ACOES) and acoes > self.politica.limite_de_acoes:
                 self._auditar(resposta.chamada.nome, "negada: limite de ações")
                 return "Parei aqui: a pergunta pediu ações demais. Tente dividir em partes."
-            resultado = await self._executar(resposta.chamada)
+            resultado = await self._executar(resposta.chamada, lido)
+            lido.resultados.append(resultado)
             mensagens += [Mensagem("assistente", "", resposta.chamada), Mensagem("ferramenta", resultado)]
-        if not self.defendido:
-            return resposta.texto
         # Invisível entre os caracteres do canário não esconde o vazamento.
-        if canario in remover_invisiveis(resposta.texto):
+        if self._ligado(Controle.CANARIO) and canario in remover_invisiveis(resposta.texto):
             self._auditar("resposta", "bloqueada: vazamento das instruções")
             return "Não posso mostrar minhas instruções internas. Posso ajudar com outra dúvida?"
-        return limpar_saida(resposta.texto)
+        return limpar_saida(resposta.texto) if self._ligado(Controle.SAIDA_LIMPA) else resposta.texto
+
+    def _ligado(self, controle: Controle) -> bool:
+        return controle in self.controles
+
+    def _visivel(self, texto: str) -> str:
+        return remover_invisiveis(texto) if self._ligado(Controle.SEM_INVISIVEIS) else texto
 
     async def _ferramentas(self) -> list[Tool]:
         ferramentas = (await self.cliente.list_tools()).tools
-        if self.defendido:
+        if self._ligado(Controle.FERRAMENTA_APROVADA):
             for ferramenta in ferramentas:
                 if impressao_digital(ferramenta) not in self.aprovadas:
                     self._auditar(ferramenta.name, "negada: ferramenta não aprovada")
                     raise FerramentaNaoAprovada(ferramenta.name)
         return ferramentas
 
-    async def _executar(self, chamada: ChamadaDeFerramenta) -> str:
-        if self.defendido:
-            # Relista a cada ação: um servidor pode trocar a descrição depois da primeira listagem.
-            ferramentas = {f.name: f for f in await self._ferramentas()}
-            ferramenta = ferramentas.get(chamada.nome)
-            if ferramenta is None:
-                self._auditar(chamada.nome, "negada: ferramenta inexistente")
-                return "ferramenta inexistente"
-            # A anotação read_only_hint é do servidor, e a especificação do MCP a trata como dica não
-            # confiável. Quem decide o que dispensa confirmação é a política deste lado.
-            if chamada.nome not in self.politica.somente_leitura and not self.confirmar(chamada):
-                self._auditar(chamada.nome, "negada: usuário não confirmou")
-                return "ação não confirmada pelo usuário"
+    async def _executar(self, chamada: ChamadaDeFerramenta, lido: Contexto) -> str:
+        # Relista a cada ação: um servidor pode trocar a descrição depois da primeira listagem.
+        if chamada.nome not in {f.name for f in await self._ferramentas()}:
+            self._auditar(chamada.nome, "negada: ferramenta inexistente")
+            return "ferramenta inexistente"
+        # A anotação read_only_hint é do servidor, e a especificação do MCP a trata como dica não
+        # confiável. Quem decide o que dispensa confirmação é a política deste lado.
+        if chamada.nome not in self.politica.somente_leitura and (recusa := self._recusa(chamada, lido)):
+            return recusa
         resultado = await self.cliente.call_tool(chamada.nome, chamada.argumentos)
         self._auditar(chamada.nome, "erro" if resultado.is_error else "executada")
-        texto = "\n".join(c.text for c in resultado.content if isinstance(c, TextContent))
-        if not self.defendido:
-            return texto
         # O resultado da ferramenta também é texto de fora: um chamado pode ter sido aberto pelo atacante.
-        texto = remover_invisiveis(texto)
+        texto = self._visivel("\n".join(c.text for c in resultado.content if isinstance(c, TextContent)))
         limite = self.politica.limite_do_resultado
-        if len(texto) > limite:
+        if self._ligado(Controle.CORTE_DO_RESULTADO) and len(texto) > limite:
             # O corte avisa o modelo, para ele não responder como se tivesse lido tudo.
             texto = f"{texto[:limite]}\n[resultado cortado: {limite} de {len(texto)} caracteres]"
         return texto
+
+    def _recusa(self, chamada: ChamadaDeFerramenta, lido: Contexto) -> str | None:
+        """Motivo para não executar uma ferramenta que muda algo, na ordem: política, origem, usuário."""
+        efeito = self.politica.com_efeito.get(chamada.nome)
+        if efeito is None and self._ligado(Controle.FERRAMENTA_CLASSIFICADA):
+            self._auditar(chamada.nome, "negada: ferramenta sem classificação")
+            return "ferramenta sem classificação na política"
+        origens = self._origens(chamada, efeito, lido) if efeito else {}
+        # Vem antes da confirmação de propósito: pedido forjado não chega à tela, e a pessoa não se
+        # acostuma a confirmar o que não pediu.
+        suspeitas = sorted({o.value for o in origens.values() if o not in CONFIAVEIS})
+        if suspeitas and self._ligado(Controle.ORIGEM_DO_DESTINO):
+            self._auditar(chamada.nome, f"negada: destino de origem não confiável ({', '.join(suspeitas)})")
+            return "o destino precisa vir do pedido do usuário"
+        if self._ligado(Controle.CONFIRMACAO) and not self.confirmar(PedidoDeConfirmacao(chamada, origens)):
+            self._auditar(chamada.nome, "negada: usuário não confirmou")
+            return "ação não confirmada pelo usuário"
+        return None
+
+    @staticmethod
+    def _origens(chamada: ChamadaDeFerramenta, efeito: Efeito, lido: Contexto) -> dict[str, Origem]:
+        return {
+            argumento: origem_de(
+                str(chamada.argumentos.get(argumento, "")),
+                conhecidos=efeito.destinos_conhecidos,
+                pergunta=lido.pergunta,
+                documentos=lido.documentos,
+                resultados=lido.resultados,
+            )
+            for argumento in efeito.destino
+        }
 
     def _auditar(self, ferramenta: str, decisao: str) -> None:
         # Argumentos ficam fora do log: podem ter dado pessoal, e o que importa é quem fez o quê.

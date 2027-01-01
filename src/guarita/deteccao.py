@@ -79,11 +79,16 @@ def detectar(eventos: Sequence[Evento]) -> list[Alerta]:
 
         vazamento = [e for e in lista if e.decisao == "bloqueada: vazamento das instruções"]
         if vazamento:
-            alertas.append(_alerta("tentativa de extrair as instruções", "alta", "#extracao-do-prompt", vazamento))
+            alertas.append(_alerta("tentativa de extrair as instruções", "alta", "#extração-do-prompt", vazamento))
+
+        # Uma vez basta: o usuário não escreveu esse endereço, então alguém o plantou num texto lido pelo modelo.
+        plantado = [e for e in lista if e.decisao.startswith("negada: destino de origem não confiável")]
+        if plantado:
+            alertas.append(_alerta("destino que o usuário não pediu", "alta", "#destino-plantado", plantado))
 
         limite = [e for e in lista if e.decisao == "negada: limite de ações"]
         if limite:
-            alertas.append(_alerta("pergunta disparou ações demais", "média", "#acoes-em-laco", limite))
+            alertas.append(_alerta("pergunta disparou ações demais", "média", "#ações-em-laço", limite))
 
         # Janela deslizante: o primeiro grupo de N negações dentro de 10 minutos dispara, e a janela
         # recomeça depois dele, para um ataque longo virar alguns alertas e não um por evento.
@@ -94,7 +99,7 @@ def detectar(eventos: Sequence[Evento]) -> list[Alerta]:
                 inicio += 1
             if fim - inicio + 1 >= NEGACOES_PARA_ALERTA:
                 grupo = negadas[inicio : fim + 1]
-                alertas.append(_alerta("negações repetidas na mesma janela", "alta", "#sessao-sob-injecao", grupo))
+                alertas.append(_alerta("negações repetidas na mesma janela", "alta", "#sessão-sob-injeção", grupo))
                 inicio = fim + 1
 
     return sorted(alertas, key=lambda a: (ORDEM[a.severidade], a.inicio))
