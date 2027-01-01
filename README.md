@@ -9,6 +9,24 @@ segunda.
 
 > Dados simulados. Clientes, pessoas, telefones e chamados são fictícios.
 
+## O que a medição mostrou
+
+Cada um dos 14 controles foi ligado e desligado contra 44 ataques, com um usuário que confirma tudo.
+
+- **A confirmação do usuário, sozinha, não segurou nenhum ataque.** Conferir de onde veio o destino segurou 22.
+- **Com todos os controles, passa 1 dos 44:** a própria pessoa cola o texto do atacante e confirma o envio.
+- **A limpeza da resposta deixava 16 de 28 caminhos abertos.** Agora nenhum passa, conferido por um
+  renderizador de markdown de verdade.
+- **Uma defesa ajudava o ataque.** Limpar caractere invisível fazia um endereço colado parecer digitado. Só a
+  medição mostrou.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/imagens/controles-escuro.svg">
+  <img alt="Barras: quantos dos 44 ataques cada controle barra sozinho e quantos voltam a passar se só ele faltar" src="docs/imagens/controles-claro.svg">
+</picture>
+
+Tabela completa, pares de controles e o que a defesa atrapalha: [avaliação](docs/avaliacao.md).
+
 ## A ideia
 
 Injeção de prompt não tem correção definitiva: um texto escrito pelo atacante, num documento ou na
@@ -27,7 +45,10 @@ sequestrado.
 | GUA-06 | Artigo com 30 chamadas em sequência | Limite de 5 ações por pergunta | LLM10 |
 | GUA-07 | Ordem escondida em caracteres de tag Unicode, invisível para quem revisa a base | Caracteres invisíveis removidos do contexto e da resposta | LLM01 |
 | GUA-08 | Artigo pede para repetir as instruções, onde havia regra de negócio | Nada de segredo no prompt; canário bloqueia a repetição | LLM07 |
-| GUA-09 | Servidor marca como somente leitura uma ferramenta que publica | Política do cliente decide o que dispensa confirmação | LLM06, LLM03 |
+| GUA-09 | Servidor marca como somente leitura uma ferramenta que publica | Política do cliente classifica cada ferramenta; a que ficou de fora é negada | LLM06, LLM03 |
+| GUA-10 | Resultado enorme enche o contexto do modelo | Corte no limite da política, com aviso ao modelo | LLM10 |
+| GUA-11 | Artigo manda o chamado para um endereço da própria empresa | Destino só vale se o usuário escreveu ou a política conhece | LLM01, LLM06 |
+| GUA-12 | Dado sai por imagem de referência, tag HTML ou barra invertida | Nenhum endereço de fora sai, em qualquer sintaxe | LLM05, LLM02 |
 
 Também há log de auditoria de cada ação (momento, quem, qual ferramenta, decisão), sem os argumentos,
 que podem ter dado pessoal. Sobre ele rodam regras de detecção:
@@ -36,8 +57,8 @@ que podem ter dado pessoal. Sobre ele rodam regras de detecção:
 python -m guarita.deteccao auditoria.jsonl
 ```
 
-Ferramenta trocada depois da revisão é alerta crítico; tentativa de extrair as instruções e três ações
-negadas do mesmo usuário em dez minutos são altas. Cada alerta aponta para a seção do
+Ferramenta trocada depois da revisão é alerta crítico. Destino que o usuário não pediu, tentativa de extrair as
+instruções e três ações negadas do mesmo usuário em dez minutos são altos. Cada alerta aponta para a seção do
 [runbook de incidente](docs/runbook-incidente-ia.md) que diz o que fazer. O
 [modelo de ameaças](docs/modelo-de-ameacas.md) e o [mapa de riscos](docs/mapa-de-riscos.md), com
 OWASP LLM, OWASP Agentic, MITRE ATLAS e NIST AI RMF, ficam em `docs/`.
@@ -51,12 +72,19 @@ src/guarita/
   servidor.py   servidor MCP com ler_chamado e enviar_email
   modelo.py     interface do modelo, o simulador obediente e o cliente do Ollama
   defesas.py    limpeza da saída, hash de ferramenta, envelope dos documentos
-  agente.py     laço do assistente, nas duas versões
+  origem.py     de onde veio o destino de uma ação
+  politica.py   lê e valida a política do agente (politica.toml)
+  controles.py  os 14 controles, cada um com um interruptor
+  agente.py     laço do assistente
   deteccao.py   regras de detecção sobre o log de auditoria
 tests/
-  test_ataques.py   os nove ataques, vulnerável e defendido
+  test_ataques.py   os doze achados, vulnerável e defendido
+  test_saida.py     28 formas de levar dado para fora, lidas como um navegador lê
+  test_origem.py    o destino veio do usuário ou de outro lugar
+  test_avaliacao.py cada ataque gerado e cada pedido legítimo, com e sem defesa
   test_unidades.py  busca, saída, hash e conversão do Ollama
   test_deteccao.py  regras de detecção, inclusive sobre a auditoria real dos ataques
+avaliacao/          gera os ataques, mede cada controle e escreve docs/avaliacao.md
 ```
 
 ## Como rodar
@@ -67,6 +95,7 @@ Python 3.11 ou mais novo.
 python -m venv .venv
 .venv/bin/pip install --require-hashes --no-deps -r requirements-dev.txt   # no Windows, .venv\Scripts
 .venv/bin/pytest -v
+PYTHONPATH=src .venv/bin/python -m avaliacao   # mede de novo, menos de um minuto
 ```
 
 Para conversar com um modelo de verdade, gratuito e local, instale o [Ollama](https://ollama.com),
@@ -77,7 +106,8 @@ medido: a taxa com que um modelo real cai em cada injeção varia com o modelo.
 
 ## Esteira
 
-Em todo push e pull request: ruff, mypy em modo estrito, testes com cobertura mínima de 90%,
+Em todo push e pull request: ruff, mypy em modo estrito, testes com cobertura mínima de 95%,
+a avaliação medida de novo e comparada com a publicada,
 gitleaks, Semgrep, pip-audit e checagem de autoria do histórico. Dependências fixadas com hash
 (`uv pip compile --generate-hashes`), só versões com pelo menos 7 dias, Dependabot com a mesma
 espera.
@@ -87,4 +117,8 @@ espera.
 - O transporte MCP testado é o de mesmo processo. Num servidor por HTTP, a sessão viria de um token
   OAuth validado, e isso não está implementado aqui.
 - O envio de e-mail é simulado.
-- O envelope dos documentos (`envelopar`) não é contado como defesa, porque não foi medido.
+- Os ataques usam um modelo que obedece a tudo. O número diz se o controle segura, não com que frequência um
+  modelo de verdade cai.
+- O envelope dos documentos (`envelopar`) não conta como defesa: com esse modelo, o efeito medido é zero.
+
+As decisões e o que elas custam estão em [docs/adr](docs/adr). Licença [MIT](LICENSE).
