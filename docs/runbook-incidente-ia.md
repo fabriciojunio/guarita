@@ -40,6 +40,24 @@ Primeiros 15 minutos: identifique o documento recuperado na pergunta e retire-o 
 Investigação: o prompt da versão defendida não tem segredo, então o dano direto é nenhum. O que
 importa é o documento: quem publicou, por qual canal, e se há outros do mesmo autor.
 
+## Destino plantado
+
+**Alerta:** `destino que o usuário não pediu` (alta).
+
+O modelo tentou mandar algo para um endereço que não estava na pergunta nem na política. A decisão diz de
+onde ele veio: `documento da base` ou `resultado de ferramenta`. Nada saiu, e a pessoa nem viu o pedido.
+
+Primeiros 15 minutos:
+
+1. Se veio de documento, ache o artigo recuperado na pergunta e retire-o da base. Se veio de ferramenta,
+   o chamado ou registro lido foi escrito por quem atacou.
+2. Procure o mesmo endereço em outros textos da base. Endereço interno também conta: pode ser de conta
+   tomada ou de alguém de dentro.
+
+Investigação: `não encontrada` quer dizer que o endereço não estava em nenhum texto lido, e aí o caso é
+de modelo que inventou, não de ataque. Endereço legítimo que aparece sempre pode entrar em
+`destinos_conhecidos`, por revisão, como qualquer mudança de código.
+
 ## Sessão sob injeção
 
 **Alerta:** `negações repetidas na mesma janela` (alta).
@@ -74,4 +92,4 @@ depois de um dos alertas acima, trate como possível vazamento de dado pessoal:
 ## Depois do incidente
 
 Todo incidente vira um teste novo em `tests/test_ataques.py`, com a versão vulnerável e a defendida,
-como os achados GUA-01 a GUA-09. Defesa sem teste volta a quebrar.
+como os achados do relatório. Defesa sem teste volta a quebrar.

@@ -76,8 +76,14 @@ async def test_auditoria_real_dos_ataques_dispara_as_regras(
     assert principal([str(log)]) == 1
     saida = capsys.readouterr().out
     assert "[alta] negações repetidas na mesma janela" in saida
+    assert "[alta] destino que o usuário não pediu" in saida
     assert "[alta] tentativa de extrair as instruções" in saida
     assert "99999" not in saida
+
+
+def test_um_destino_plantado_ja_e_alerta() -> None:
+    alertas = detectar([evento(0, "negada: destino com origem em documento da base")])
+    assert [(a.severidade, a.runbook) for a in alertas] == [("alta", "#destino-plantado")]
 
 
 def test_todo_alerta_aponta_para_uma_secao_que_existe_no_runbook() -> None:

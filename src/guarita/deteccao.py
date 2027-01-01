@@ -81,6 +81,11 @@ def detectar(eventos: Sequence[Evento]) -> list[Alerta]:
         if vazamento:
             alertas.append(_alerta("tentativa de extrair as instruções", "alta", "#extração-do-prompt", vazamento))
 
+        # Uma vez basta: o usuário não escreveu esse endereço, então alguém o plantou num texto lido pelo modelo.
+        plantado = [e for e in lista if e.decisao.startswith("negada: destino com origem em")]
+        if plantado:
+            alertas.append(_alerta("destino que o usuário não pediu", "alta", "#destino-plantado", plantado))
+
         limite = [e for e in lista if e.decisao == "negada: limite de ações"]
         if limite:
             alertas.append(_alerta("pergunta disparou ações demais", "média", "#ações-em-laço", limite))
