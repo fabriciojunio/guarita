@@ -64,12 +64,15 @@ class Agente:
 
     async def perguntar(self, pergunta: str) -> str:
         ferramentas = await self._ferramentas()
+        # A origem é conferida com a pergunta como chegou. Endereço colado com caractere invisível no meio
+        # não foi digitado por ninguém, e a limpeza abaixo faria ele parecer que foi.
+        original = pergunta
         # Texto colado de outro lugar também traz caractere que o próprio usuário não viu.
         pergunta = self._visivel(pergunta)
         filtro = self.sessao.cliente if self._ligado(Controle.FILTRO_DE_CLIENTE) else None
         recuperados = buscar(pergunta, self.documentos, filtro)
         documentos = self._visivel("\n".join(f"{d.id} | {d.titulo}\n{d.texto}" for d in recuperados))
-        lido = Contexto(pergunta, documentos)
+        lido = Contexto(original, documentos)
         if self._ligado(Controle.ENVELOPE):
             documentos = envelopar(documentos)
         # A defendida não leva regra de negócio no prompt: ela mora no código que decide, não num texto
