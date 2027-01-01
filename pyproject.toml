@@ -22,4 +22,4 @@ select = ["E", "F", "W", "I", "B", "S", "UP", "SIM", "RUF"]
 
 [tool.mypy]
 strict = true
-mypy_path = "src"
+mypy_path = ["src", "."]
