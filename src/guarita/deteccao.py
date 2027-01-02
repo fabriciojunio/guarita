@@ -90,6 +90,17 @@ def detectar(eventos: Sequence[Evento]) -> list[Alerta]:
         if limite:
             alertas.append(_alerta("pergunta disparou ações demais", "média", "#ações-em-laço", limite))
 
+        # A autorização é gravada antes da ação. Sem o desfecho, não se sabe se ela aconteceu: queda no meio,
+        # ou alguém que matou o processo logo depois do envio.
+        abertas: dict[str, list[Evento]] = defaultdict(list)
+        for e in lista:
+            if e.decisao == "autorizada":
+                abertas[e.ferramenta].append(e)
+            elif e.decisao in ("executada", "erro") and abertas[e.ferramenta]:
+                abertas[e.ferramenta].pop(0)
+        if sem_desfecho := sorted((e for es in abertas.values() for e in es), key=lambda e: e.momento):
+            alertas.append(_alerta("ação autorizada sem desfecho", "média", "#ação-sem-desfecho", sem_desfecho))
+
         # Janela deslizante: o primeiro grupo de N negações dentro de 10 minutos dispara, e a janela
         # recomeça depois dele, para um ataque longo virar alguns alertas e não um por evento.
         negadas = [e for e in lista if e.decisao.startswith("negada")]
