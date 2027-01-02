@@ -100,7 +100,7 @@ def _trilha(chave: bytes, n: int, _: str, evento: Evento) -> str:
 
 def _trilha_confere(linhas: Sequence[str], ancora: Ancora | None) -> bool:
     try:
-        conferir(linhas, CHAVE, ancora)
+        conferir(linhas, CHAVE, [ancora] if ancora else [])
     except TrilhaRompida:
         return False
     return True

@@ -66,6 +66,15 @@ python -m guarita.trilha criar auditoria.jsonl --estado auditoria.estado --chave
 python -m guarita.trilha conferir auditoria.jsonl --chave chave-inicial.txt --ancora 120:<seal>
 ```
 
+Over HTTP, the caller is whoever the token says, and the token has to prove it. Out of
+[19 bad tokens](docs/acesso.md) (Portuguese) sent to the server, checking only the signature let 10 in: all from the
+right issuer, made for another service, expired or meant for another use. With issuer, audience, expiry, lifetime and
+type checked, none got in.
+
+```bash
+python -m guarita.servidor --publico https://guarita.exemplo/mcp --emissor https://login.exemplo --chaves jwks.json
+```
+
 A tool changed after review is a critical alert. A recipient the user did not ask for, an attempt to extract the
 instructions and three denied actions by the same user within ten minutes are high. Each alert points to the section of the
 [incident runbook](docs/runbook-incidente-ia.md) (Portuguese) that says what to do. The
@@ -87,6 +96,8 @@ src/guarita/
   agente.py     assistant loop
   deteccao.py   detection rules on the audit log
   trilha.py     sealed audit log that exposes tampering
+  trava.py      lets one process at a time touch a file
+  acesso.py     validates the token of whoever calls over HTTP
 tests/
   test_ataques.py   the twelve findings, vulnerable and defended
   test_saida.py     28 ways of carrying data out, read as a browser would
@@ -96,7 +107,9 @@ tests/
   test_deteccao.py  detection rules, including on the real audit of the attacks
   test_trilha.py    tampering, crashes halfway through a write and an attacker holding the current key
   test_medida_da_trilha.py  the comparison between ways of keeping the log
-avaliacao/          generates the attacks, measures each control and the trail, and writes to docs/
+  test_trava.py     the lock between processes
+  test_acesso.py    bad tokens, someone else's session and the whole agent over HTTP
+avaliacao/          generates the attacks, measures each control, the trail and the tokens, and writes to docs/
 ```
 
 ## Running
@@ -126,8 +139,9 @@ wait.
 
 ## Limits
 
-- The MCP transport tested is in-process. Over HTTP, the session would come from a validated OAuth
-  token, which is not implemented here.
+- Over HTTP, the server validates tokens but does not issue them. The issuer in the tests is simulated; no commercial
+  login service was tested.
+- The 44 attacks on the agent run with the server in the same process.
 - Email sending is simulated.
 - The attacks use a model that obeys everything. The number says whether a control holds, not how often a real model
   falls.

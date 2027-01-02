@@ -3,7 +3,7 @@
 import sys
 from pathlib import Path
 
-from avaliacao import trilha
+from avaliacao import acesso, trilha
 from avaliacao.matriz import medir_tudo
 from avaliacao.relatorio import arquivos
 
@@ -16,6 +16,7 @@ def principal(argumentos: list[str]) -> int:
         return 2
     gerados = arquivos(medir_tudo(lambda nome: print(nome, file=sys.stderr)), DOCS)
     gerados[DOCS / "trilha.md"] = trilha.pagina(trilha.medir())
+    gerados[DOCS / "acesso.md"] = acesso.pagina(acesso.medir())
     if argumentos:
         diferentes = [p for p, texto in gerados.items() if not p.exists() or p.read_text(encoding="utf-8") != texto]
         for caminho in diferentes:

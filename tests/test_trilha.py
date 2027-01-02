@@ -1,6 +1,8 @@
 import json
 import logging
 import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +11,7 @@ import pytest
 
 from guarita import trilha as modulo
 from guarita.deteccao import ler
+from guarita.trava import travado
 from guarita.trilha import (
     LINHA_MAXIMA,
     Ancora,
@@ -45,8 +48,8 @@ class Pasta:
     def linhas(self) -> list[str]:
         return self.trilha.read_text(encoding="utf-8").splitlines()
 
-    def conferir(self, ancora: Ancora | None = None) -> Ancora | None:
-        return conferir(self.linhas(), ler_chave(self.chave), ancora)
+    def conferir(self, *ancoras: Ancora) -> Ancora | None:
+        return conferir(self.linhas(), ler_chave(self.chave), ancoras)
 
 
 @pytest.fixture
@@ -120,17 +123,27 @@ def test_linha_que_nao_e_registro_rompe_a_trilha(lixo: str) -> None:
 
 def test_corte_no_fim_so_aparece_contra_a_ancora(gravada: Pasta) -> None:
     ancora = gravada.conferir()
+    assert ancora is not None
     cortadas, chave = gravada.linhas()[:-2], ler_chave(gravada.chave)
     assert conferir(cortadas, chave) is not None
     with pytest.raises(TrilhaRompida, match="termina em 3, e a âncora é da linha 5"):
-        conferir(cortadas, chave, ancora)
+        conferir(cortadas, chave, [ancora])
     with pytest.raises(TrilhaRompida, match="termina em 0"):
-        conferir([], chave, ancora)
+        conferir([], chave, [ancora])
 
 
 def test_ancora_de_outra_trilha_e_recusada(gravada: Pasta) -> None:
     with pytest.raises(TrilhaRompida, match="linha 2: não é a linha anotada"):
         gravada.conferir(Ancora(2, "0" * 64))
+
+
+def test_cada_ancora_e_conferida_e_duas_para_a_mesma_linha_se_contradizem(gravada: Pasta) -> None:
+    boas = [Ancora(n, json.loads(linha)["selo"]) for n, linha in enumerate(gravada.linhas(), 1)]
+    assert gravada.conferir(*boas, boas[1]) == boas[-1]
+    with pytest.raises(TrilhaRompida, match="linha 2: não é a linha anotada"):
+        gravada.conferir(boas[0], Ancora(2, "0" * 64), boas[3])
+    with pytest.raises(TrilhaRompida, match="linha 4: há duas âncoras"):
+        gravada.conferir(boas[3], Ancora(4, "0" * 64))
 
 
 def test_quem_toma_a_maquina_nao_reescreve_o_passado(gravada: Pasta) -> None:
@@ -163,6 +176,53 @@ def test_reabrir_continua_a_mesma_trilha(gravada: Pasta) -> None:
     Trilha(gravada.trilha, gravada.estado).registrar(evento())
     ultima = gravada.conferir()
     assert ultima is not None and ultima.n == len(DECISOES) + 1
+
+
+def test_dois_gravadores_na_mesma_trilha_se_revezam(gravada: Pasta) -> None:
+    um, outro = Trilha(gravada.trilha, gravada.estado), Trilha(gravada.trilha, gravada.estado)
+    for trilha in (um, outro, outro, um):
+        trilha.registrar(evento())
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 4
+
+
+def test_processos_ao_mesmo_tempo_deixam_a_trilha_integra(gravada: Pasta) -> None:
+    programa = (
+        "import sys; from pathlib import Path; from guarita.trilha import Trilha\n"
+        "trilha = Trilha(Path(sys.argv[1]), Path(sys.argv[2]))\n"
+        "for _ in range(25): trilha.registrar({'usuario': sys.argv[3]})\n"
+    )
+    comando = [sys.executable, "-c", programa, str(gravada.trilha), str(gravada.estado)]
+    ambiente = {**os.environ, "PYTHONPATH": str(Path(modulo.__file__).parents[1])}
+    nomes = ["ana", "bruno", "carla", "davi"]
+    processos = [subprocess.Popen([*comando, nome], env=ambiente) for nome in nomes]  # noqa: S603
+    assert [p.wait(timeout=60) for p in processos] == [0] * len(nomes)
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 100
+    gravaram = [json.loads(linha)["usuario"] for linha in gravada.linhas()[len(DECISOES) :]]
+    assert all(gravaram.count(nome) == 25 for nome in nomes)
+
+
+def test_outro_processo_que_nao_larga_a_trava_impede_a_gravacao(
+    gravada: Pasta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trilha = Trilha(gravada.trilha, gravada.estado)
+    monkeypatch.setattr(modulo, "ESPERA_PELA_TRAVA", 0.02)
+    with (
+        travado(gravada.estado.with_name("trilha.estado.trava"), 1),
+        pytest.raises(TimeoutError, match="outro processo"),
+    ):
+        trilha.registrar(evento())
+    assert len(gravada.linhas()) == len(DECISOES)
+
+
+def test_estado_antigo_restaurado_por_cima_e_recusado(gravada: Pasta) -> None:
+    trilha, antigo = Trilha(gravada.trilha, gravada.estado), gravada.estado.read_text(encoding="utf-8")
+    trilha.registrar(evento())
+    trilha.registrar(evento())
+    gravada.estado.write_text(antigo, encoding="utf-8")
+    with pytest.raises(TrilhaRompida, match="termina em 7, e o estado espera a linha 6"):
+        trilha.registrar(evento())
 
 
 def test_a_chave_antiga_sai_do_estado(gravada: Pasta) -> None:
@@ -289,6 +349,58 @@ async def test_trilha_que_nao_grava_impede_a_acao(ligada: Pasta) -> None:
         assert c.caixa.enviados == []
 
 
+def registro_de(evento: dict[str, str]) -> logging.LogRecord:
+    return logging.LogRecord("x", logging.INFO, "", 0, json.dumps(evento), None, None)
+
+
+@pytest.mark.parametrize("a_cada", [1, 3, 7])
+def test_ancora_publicada_limita_o_que_um_corte_esconde(
+    pasta: Pasta, caplog: pytest.LogCaptureFixture, a_cada: int
+) -> None:
+    Trilha.criar(pasta.trilha, pasta.estado, pasta.chave)
+    # Dois gravadores, como dois processos: a contagem é da trilha, não de cada um.
+    gravadores = [GravadorDaTrilha(Trilha(pasta.trilha, pasta.estado), a_cada) for _ in range(2)]
+    with caplog.at_level(logging.INFO, logger="guarita.ancora"):
+        for i in range(20):
+            gravadores[i % 2].emit(registro_de(evento()))
+    ancoras = [ler_ancora(mensagem) for mensagem in caplog.messages]
+    assert [a.n for a in ancoras] == list(range(a_cada, 21, a_cada))
+
+    linhas, chave = pasta.linhas(), ler_chave(pasta.chave)
+    passam = 0
+    for corte in range(1, 21):
+        try:
+            conferir(linhas[:-corte], chave, ancoras)
+            passam += 1
+        except TrilhaRompida:
+            continue
+    assert passam == 20 % a_cada <= a_cada - 1
+
+
+def test_intervalo_de_ancora_precisa_ser_positivo(gravada: Pasta) -> None:
+    with pytest.raises(ValueError, match="pelo menos 1"):
+        GravadorDaTrilha(Trilha(gravada.trilha, gravada.estado), 0)
+
+
+def test_canal_da_ancora_com_defeito_nao_para_o_agente(gravada: Pasta, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Caido(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            try:
+                raise ConnectionError
+            except ConnectionError:
+                self.handleError(record)
+
+    monkeypatch.setattr(logging, "raiseExceptions", False)
+    canal, caido = logging.getLogger("guarita.ancora"), Caido()
+    canal.addHandler(caido)
+    try:
+        GravadorDaTrilha(Trilha(gravada.trilha, gravada.estado), 1).emit(registro_de(evento()))
+    finally:
+        canal.removeHandler(caido)
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 1
+
+
 def test_comando_cria_confere_e_acusa(pasta: Pasta, capsys: pytest.CaptureFixture[str]) -> None:
     arquivos = [str(pasta.trilha), "--chave", str(pasta.chave)]
     assert principal(["criar", *arquivos, "--estado", str(pasta.estado)]) == 0
@@ -312,6 +424,35 @@ def test_comando_cria_confere_e_acusa(pasta: Pasta, capsys: pytest.CaptureFixtur
     pasta.trilha.write_text("meia linha", encoding="utf-8")
     assert principal(["conferir", *arquivos]) == 1
     assert "incompleta" in capsys.readouterr().err
+
+
+def test_comando_le_ancoras_de_arquivo_e_conta_as_linhas_soltas(
+    gravada: Pasta, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    selos = [json.loads(linha)["selo"] for linha in gravada.linhas()]
+    anotadas = tmp_path / "ancoras.txt"
+    anotadas.write_text(f"2:{selos[1]}\n3:{selos[2]}\n", encoding="utf-8")
+    comando = ["conferir", str(gravada.trilha), "--chave", str(gravada.chave), "--ancoras", str(anotadas)]
+    assert principal(comando) == 0
+    assert "2 registro(s) depois da última âncora" in capsys.readouterr().out
+    assert principal([*comando, "--ancora", f"5:{selos[4]}"]) == 0
+    assert "depois da última" not in capsys.readouterr().out
+    anotadas.write_text(f"2:{selos[2]}\n", encoding="utf-8")
+    assert principal(comando) == 1
+
+
+@pytest.mark.parametrize("fim", ["", "\n"])
+def test_linha_sem_fim_nao_enche_a_memoria(pasta: Pasta, capsys: pytest.CaptureFixture[str], fim: str) -> None:
+    pasta.chave.write_text("a" * 64, encoding="utf-8")
+    pasta.trilha.write_text("{" * (LINHA_MAXIMA * 3) + fim, encoding="utf-8", newline="\n")
+    assert principal(["conferir", str(pasta.trilha), "--chave", str(pasta.chave)]) == 1
+    assert "grande demais" in capsys.readouterr().err
+
+
+def test_fim_de_linha_trocado_aparece(gravada: Pasta, capsys: pytest.CaptureFixture[str]) -> None:
+    gravada.trilha.write_bytes(gravada.trilha.read_bytes().replace(b"\n", b"\r\n"))
+    assert principal(["conferir", str(gravada.trilha), "--chave", str(gravada.chave)]) == 1
+    assert "linha 1: o selo" in capsys.readouterr().err
 
 
 def test_comando_sem_como_ler_sai_com_2(pasta: Pasta, capsys: pytest.CaptureFixture[str]) -> None:

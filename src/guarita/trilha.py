@@ -22,9 +22,11 @@ import re
 import secrets
 import sys
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from guarita.trava import travado
 
 TAMANHO_DA_CHAVE = 32
 # Todo registro selado começa com "{", então este texto nunca é confundido com um.
@@ -32,6 +34,10 @@ PASSO = b"guarita: proxima chave da trilha"
 RESERVADOS = {"n", "selo"}
 # A retomada lê só o fim do arquivo, então nenhuma linha pode passar disto.
 LINHA_MAXIMA = 64 * 1024
+# Segundos até desistir de outro processo. Desistir é levantar, e quem chama não age.
+ESPERA_PELA_TRAVA = 10.0
+# Canal separado de propósito: a âncora só serve se for parar em outra máquina.
+saida_de_ancoras = logging.getLogger("guarita.ancora")
 
 
 class TrilhaRompida(Exception):
@@ -99,17 +105,22 @@ def _conferir_linha(linha: str, n: int, chave: bytes) -> str:
     return esperado
 
 
-def conferir(linhas: Iterable[str], chave_inicial: bytes, ancora: Ancora | None = None) -> Ancora | None:
+def conferir(linhas: Iterable[str], chave_inicial: bytes, ancoras: Iterable[Ancora] = ()) -> Ancora | None:
     """Confere a trilha inteira e devolve a âncora da última linha. Para na primeira que não bate."""
     chave, ultima = chave_inicial, None
+    anotadas: dict[int, str] = {}
+    for ancora in ancoras:
+        if anotadas.setdefault(ancora.n, ancora.selo) != ancora.selo:
+            raise TrilhaRompida(f"linha {ancora.n}: há duas âncoras diferentes para ela")
     for n, linha in enumerate(linhas, 1):
         selo = _conferir_linha(linha, n, chave)
         ultima = Ancora(n, selo)
-        if ancora is not None and ancora.n == n and ancora.selo != selo:
+        if anotadas.get(n, selo) != selo:
             raise TrilhaRompida(f"linha {n}: não é a linha anotada na âncora")
         chave = proxima(chave)
-    if ancora is not None and (ultima is None or ultima.n < ancora.n):
-        raise TrilhaRompida(f"a trilha termina em {ultima.n if ultima else 0}, e a âncora é da linha {ancora.n}")
+    fim, ancorada = ultima.n if ultima else 0, max(anotadas, default=0)
+    if fim < ancorada:
+        raise TrilhaRompida(f"a trilha termina em {fim}, e a âncora é da linha {ancorada}")
     return ultima
 
 
@@ -135,25 +146,27 @@ def ler_chave(caminho: Path) -> bytes:
     return _ler_chave(caminho.read_text(encoding="utf-8").strip())
 
 
-def _linhas(caminho: Path) -> list[str]:
-    texto = caminho.read_text(encoding="utf-8")
-    if texto and not texto.endswith("\n"):
-        raise TrilhaRompida("a última linha está incompleta")
-    return texto.split("\n")[:-1]
+def _linhas(caminho: Path) -> Iterator[str]:
+    """Uma linha por vez: a trilha cresce sem parar e não precisa caber na memória."""
+    with caminho.open(encoding="utf-8", newline="\n") as arquivo:
+        # O limite vale também para quem trocou o arquivo por uma linha só, sem fim.
+        while linha := arquivo.readline(LINHA_MAXIMA + 1):
+            if not linha.endswith("\n"):
+                raise TrilhaRompida("há uma linha incompleta ou grande demais")
+            yield linha[:-1]
 
 
 class Trilha:
-    """Grava uma linha por vez, de um processo só. Não conseguiu gravar, levanta: quem chama não age."""
+    """Grava uma linha por vez, mesmo com vários processos. Não conseguiu gravar, levanta: quem chama não age."""
 
     def __init__(self, caminho: Path, estado: Path) -> None:
         self._caminho, self._estado = caminho, estado
-        self._trava = threading.Lock()
-        numero, _, chave = estado.read_text(encoding="utf-8").strip().partition(":")
-        if not re.fullmatch(r"[1-9]\d{0,17}", numero):
-            raise ValueError("estado da trilha em formato inválido")
-        self._n, self._chave = int(numero), _ler_chave(chave)
-        self._em_duvida = True
-        self._retomar()
+        self._vez = threading.Lock()
+        self._trava = estado.with_name(f"{estado.name}.trava")
+        with travado(self._trava, ESPERA_PELA_TRAVA):
+            self._n, self._chave = self._ler_estado()
+            self._em_duvida = True
+            self._retomar()
 
     @classmethod
     def criar(cls, caminho: Path, estado: Path, chave_inicial: Path) -> "Trilha":
@@ -167,8 +180,10 @@ class Trilha:
         return cls(caminho, estado)
 
     def registrar(self, evento: Mapping[str, str]) -> Ancora:
-        with self._trava:
-            if self._em_duvida:
+        with self._vez, travado(self._trava, ESPERA_PELA_TRAVA):
+            agora = self._ler_estado()
+            if self._em_duvida or agora != (self._n, self._chave):
+                self._n, self._chave = agora
                 self._retomar()
             linha, selo = selar(self._chave, self._n, evento)
             # Falhou daqui até trocar a chave, não se sabe o que ficou no disco: a próxima chamada confere.
@@ -181,6 +196,12 @@ class Trilha:
             self._avancar()
             self._em_duvida = False
             return ancora
+
+    def _ler_estado(self) -> tuple[int, bytes]:
+        numero, _, chave = self._estado.read_text(encoding="utf-8").strip().partition(":")
+        if not re.fullmatch(r"[1-9]\d{0,17}", numero):
+            raise ValueError("estado da trilha em formato inválido")
+        return int(numero), _ler_chave(chave)
 
     def _avancar(self) -> None:
         n, chave = self._n + 1, proxima(self._chave)
@@ -220,14 +241,23 @@ class Trilha:
 
 
 class GravadorDaTrilha(logging.Handler):
-    """Liga o log de auditoria à trilha. Erro sobe para o agente em vez de ir para o stderr e sumir."""
+    """Liga o log de auditoria à trilha. Erro sobe para o agente em vez de ir para o stderr e sumir.
 
-    def __init__(self, trilha: Trilha) -> None:
+    De tantas em tantas linhas, publica a âncora no log "guarita.ancora". Ligue nele um handler que leve para fora
+    (syslog, HTTP): um corte no fim da trilha esconde no máximo `ancorar_a_cada - 1` registros.
+    """
+
+    def __init__(self, trilha: Trilha, ancorar_a_cada: int = 50) -> None:
+        if ancorar_a_cada < 1:
+            raise ValueError("o intervalo entre âncoras precisa ser de pelo menos 1")
         super().__init__(logging.INFO)
-        self._trilha = trilha
+        self._trilha, self._a_cada = trilha, ancorar_a_cada
 
     def emit(self, record: logging.LogRecord) -> None:
-        self._trilha.registrar(json.loads(record.getMessage()))
+        ancora = self._trilha.registrar(json.loads(record.getMessage()))
+        # Conta pela linha, não por processo: com vários gravando, a âncora sai uma vez só.
+        if ancora.n % self._a_cada == 0:
+            saida_de_ancoras.info("%s", ancora)
 
 
 def principal(argv: Sequence[str]) -> int:
@@ -239,15 +269,19 @@ def principal(argv: Sequence[str]) -> int:
         comando.add_argument("trilha", type=Path)
         comando.add_argument("--chave", type=Path, required=True, help="arquivo da chave inicial")
     criar.add_argument("--estado", type=Path, required=True, help="arquivo com a chave de agora")
-    conf.add_argument("--ancora", help="número:selo anotado fora da máquina")
+    conf.add_argument("--ancora", action="append", default=[], help="número:selo anotado fora da máquina")
+    conf.add_argument("--ancoras", type=Path, help="arquivo com uma âncora por linha")
     escolha = opcoes.parse_args(argv)
     try:
         if escolha.comando == "criar":
             Trilha.criar(escolha.trilha, escolha.estado, escolha.chave)
             print(f"trilha criada. Tire {escolha.chave} desta máquina: é com ela que se confere.")
             return 0
-        ancora = ler_ancora(escolha.ancora) if escolha.ancora else None
-        ultima = conferir(_linhas(escolha.trilha), ler_chave(escolha.chave), ancora)
+        anotadas = list(escolha.ancora)
+        if escolha.ancoras:
+            anotadas += escolha.ancoras.read_text(encoding="utf-8").splitlines()
+        ancoras = [ler_ancora(texto) for texto in anotadas]
+        ultima = conferir(_linhas(escolha.trilha), ler_chave(escolha.chave), ancoras)
     except TrilhaRompida as erro:
         print(f"trilha rompida: {erro}", file=sys.stderr)
         return 1
@@ -255,8 +289,10 @@ def principal(argv: Sequence[str]) -> int:
         print(erro, file=sys.stderr)
         return 2
     print(f"trilha íntegra, {ultima.n} registro(s). Âncora: {ultima}" if ultima else "trilha íntegra e vazia")
-    if ancora is None:
+    if not ancoras:
         print("sem âncora, um corte no fim do arquivo não aparece")
+    elif ultima and (soltas := ultima.n - max(ancora.n for ancora in ancoras)):
+        print(f"{soltas} registro(s) depois da última âncora: um corte ali não aparece")
     return 0
 
 
