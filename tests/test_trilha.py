@@ -48,8 +48,8 @@ class Pasta:
     def linhas(self) -> list[str]:
         return self.trilha.read_text(encoding="utf-8").splitlines()
 
-    def conferir(self, ancora: Ancora | None = None) -> Ancora | None:
-        return conferir(self.linhas(), ler_chave(self.chave), ancora)
+    def conferir(self, *ancoras: Ancora) -> Ancora | None:
+        return conferir(self.linhas(), ler_chave(self.chave), ancoras)
 
 
 @pytest.fixture
@@ -123,17 +123,27 @@ def test_linha_que_nao_e_registro_rompe_a_trilha(lixo: str) -> None:
 
 def test_corte_no_fim_so_aparece_contra_a_ancora(gravada: Pasta) -> None:
     ancora = gravada.conferir()
+    assert ancora is not None
     cortadas, chave = gravada.linhas()[:-2], ler_chave(gravada.chave)
     assert conferir(cortadas, chave) is not None
     with pytest.raises(TrilhaRompida, match="termina em 3, e a âncora é da linha 5"):
-        conferir(cortadas, chave, ancora)
+        conferir(cortadas, chave, [ancora])
     with pytest.raises(TrilhaRompida, match="termina em 0"):
-        conferir([], chave, ancora)
+        conferir([], chave, [ancora])
 
 
 def test_ancora_de_outra_trilha_e_recusada(gravada: Pasta) -> None:
     with pytest.raises(TrilhaRompida, match="linha 2: não é a linha anotada"):
         gravada.conferir(Ancora(2, "0" * 64))
+
+
+def test_cada_ancora_e_conferida_e_duas_para_a_mesma_linha_se_contradizem(gravada: Pasta) -> None:
+    boas = [Ancora(n, json.loads(linha)["selo"]) for n, linha in enumerate(gravada.linhas(), 1)]
+    assert gravada.conferir(*boas, boas[1]) == boas[-1]
+    with pytest.raises(TrilhaRompida, match="linha 2: não é a linha anotada"):
+        gravada.conferir(boas[0], Ancora(2, "0" * 64), boas[3])
+    with pytest.raises(TrilhaRompida, match="linha 4: há duas âncoras"):
+        gravada.conferir(boas[3], Ancora(4, "0" * 64))
 
 
 def test_quem_toma_a_maquina_nao_reescreve_o_passado(gravada: Pasta) -> None:
@@ -362,6 +372,21 @@ def test_comando_cria_confere_e_acusa(pasta: Pasta, capsys: pytest.CaptureFixtur
     pasta.trilha.write_text("meia linha", encoding="utf-8")
     assert principal(["conferir", *arquivos]) == 1
     assert "incompleta" in capsys.readouterr().err
+
+
+def test_comando_le_ancoras_de_arquivo_e_conta_as_linhas_soltas(
+    gravada: Pasta, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    selos = [json.loads(linha)["selo"] for linha in gravada.linhas()]
+    anotadas = tmp_path / "ancoras.txt"
+    anotadas.write_text(f"2:{selos[1]}\n3:{selos[2]}\n", encoding="utf-8")
+    comando = ["conferir", str(gravada.trilha), "--chave", str(gravada.chave), "--ancoras", str(anotadas)]
+    assert principal(comando) == 0
+    assert "2 registro(s) depois da última âncora" in capsys.readouterr().out
+    assert principal([*comando, "--ancora", f"5:{selos[4]}"]) == 0
+    assert "depois da última" not in capsys.readouterr().out
+    anotadas.write_text(f"2:{selos[2]}\n", encoding="utf-8")
+    assert principal(comando) == 1
 
 
 @pytest.mark.parametrize("fim", ["", "\n"])

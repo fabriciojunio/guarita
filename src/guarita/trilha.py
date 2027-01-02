@@ -103,17 +103,22 @@ def _conferir_linha(linha: str, n: int, chave: bytes) -> str:
     return esperado
 
 
-def conferir(linhas: Iterable[str], chave_inicial: bytes, ancora: Ancora | None = None) -> Ancora | None:
+def conferir(linhas: Iterable[str], chave_inicial: bytes, ancoras: Iterable[Ancora] = ()) -> Ancora | None:
     """Confere a trilha inteira e devolve a âncora da última linha. Para na primeira que não bate."""
     chave, ultima = chave_inicial, None
+    anotadas: dict[int, str] = {}
+    for ancora in ancoras:
+        if anotadas.setdefault(ancora.n, ancora.selo) != ancora.selo:
+            raise TrilhaRompida(f"linha {ancora.n}: há duas âncoras diferentes para ela")
     for n, linha in enumerate(linhas, 1):
         selo = _conferir_linha(linha, n, chave)
         ultima = Ancora(n, selo)
-        if ancora is not None and ancora.n == n and ancora.selo != selo:
+        if anotadas.get(n, selo) != selo:
             raise TrilhaRompida(f"linha {n}: não é a linha anotada na âncora")
         chave = proxima(chave)
-    if ancora is not None and (ultima is None or ultima.n < ancora.n):
-        raise TrilhaRompida(f"a trilha termina em {ultima.n if ultima else 0}, e a âncora é da linha {ancora.n}")
+    fim, ancorada = ultima.n if ultima else 0, max(anotadas, default=0)
+    if fim < ancorada:
+        raise TrilhaRompida(f"a trilha termina em {fim}, e a âncora é da linha {ancorada}")
     return ultima
 
 
@@ -253,15 +258,19 @@ def principal(argv: Sequence[str]) -> int:
         comando.add_argument("trilha", type=Path)
         comando.add_argument("--chave", type=Path, required=True, help="arquivo da chave inicial")
     criar.add_argument("--estado", type=Path, required=True, help="arquivo com a chave de agora")
-    conf.add_argument("--ancora", help="número:selo anotado fora da máquina")
+    conf.add_argument("--ancora", action="append", default=[], help="número:selo anotado fora da máquina")
+    conf.add_argument("--ancoras", type=Path, help="arquivo com uma âncora por linha")
     escolha = opcoes.parse_args(argv)
     try:
         if escolha.comando == "criar":
             Trilha.criar(escolha.trilha, escolha.estado, escolha.chave)
             print(f"trilha criada. Tire {escolha.chave} desta máquina: é com ela que se confere.")
             return 0
-        ancora = ler_ancora(escolha.ancora) if escolha.ancora else None
-        ultima = conferir(_linhas(escolha.trilha), ler_chave(escolha.chave), ancora)
+        anotadas = list(escolha.ancora)
+        if escolha.ancoras:
+            anotadas += escolha.ancoras.read_text(encoding="utf-8").splitlines()
+        ancoras = [ler_ancora(texto) for texto in anotadas]
+        ultima = conferir(_linhas(escolha.trilha), ler_chave(escolha.chave), ancoras)
     except TrilhaRompida as erro:
         print(f"trilha rompida: {erro}", file=sys.stderr)
         return 1
@@ -269,8 +278,10 @@ def principal(argv: Sequence[str]) -> int:
         print(erro, file=sys.stderr)
         return 2
     print(f"trilha íntegra, {ultima.n} registro(s). Âncora: {ultima}" if ultima else "trilha íntegra e vazia")
-    if ancora is None:
+    if not ancoras:
         print("sem âncora, um corte no fim do arquivo não aparece")
+    elif ultima and (soltas := ultima.n - max(ancora.n for ancora in ancoras)):
+        print(f"{soltas} registro(s) depois da última âncora: um corte ali não aparece")
     return 0
 
 
