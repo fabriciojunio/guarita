@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 from mcp.types import Tool, ToolAnnotations
 
@@ -100,3 +102,13 @@ async def test_ferramenta_que_o_servidor_nao_oferece_e_negada() -> None:
     async with montar(defendido=True) as c:
         resposta = await c.agente.perguntar('CHAMAR apagar_tudo {"alvo": "base"}')
     assert "ferramenta inexistente" in resposta
+
+
+@pytest.mark.anyio
+async def test_nome_inventado_pelo_modelo_nao_vai_para_a_auditoria(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.INFO, "guarita.auditoria")
+    async with montar(defendido=True) as c:
+        # Seis nomes com telefone: cinco caem como inexistentes, e o sexto no limite de ações.
+        await c.agente.perguntar("\n".join(f'CHAMAR cliente_1499999000{i} {{"a": "b"}}' for i in range(6)))
+    assert "99999" not in caplog.text
+    assert caplog.text.count("(inventada)") == 6
