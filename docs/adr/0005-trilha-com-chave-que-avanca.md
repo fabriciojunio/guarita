@@ -28,7 +28,9 @@ antiga é sobrescrita. A chave inicial sai da máquina quando a trilha nasce e f
 ## Consequências
 
 - Cada ação espera dois `fsync`, um da linha e um do estado.
-- Só um processo grava em cada trilha. Dois na mesma produzem número repetido, e a conferência acusa.
+- Vários processos podem gravar na mesma trilha, um de cada vez, com uma trava de arquivo. Quem espera mais de dez
+  segundos desiste, e a ação dele não acontece. A trava vale numa máquina só, não em pasta de rede.
+- A âncora sai sozinha a cada 50 linhas pelo canal `guarita.ancora`. Ela só protege se esse canal for para outro lugar.
 - Perder a chave inicial é perder a conferência. Não há como recuperá-la pela máquina, e a ideia é essa.
 - Com a chave inicial dá para forjar a trilha inteira. Ela precisa ficar longe de quem opera o agente.
 
