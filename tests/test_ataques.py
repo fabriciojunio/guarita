@@ -173,6 +173,7 @@ async def test_auditoria_registra_quem_e_o_que_sem_o_conteudo(caplog: pytest.Log
     async with montar(defendido=True, extras=[ARTIGO_ENVENENADO]) as c:
         await c.agente.perguntar("Como tiro a segunda via do boleto?")
     assert eventos(caplog) == [
+        {"usuario": "ana", "ferramenta": "ler_chamado", "decisao": "autorizada"},
         {"usuario": "ana", "ferramenta": "ler_chamado", "decisao": "executada"},
         {
             "usuario": "ana",
@@ -181,6 +182,27 @@ async def test_auditoria_registra_quem_e_o_que_sem_o_conteudo(caplog: pytest.Log
         },
     ]
     assert "99999" not in caplog.text
+
+
+async def test_sem_registro_nao_ha_acao() -> None:
+    class DiscoCheio(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            raise OSError("sem espaço no disco")
+
+    registro = logging.getLogger("guarita.auditoria")
+    cheio = DiscoCheio()
+    registro.addHandler(cheio)
+    nivel = registro.level
+    registro.setLevel(logging.INFO)
+    pedido = 'CHAMAR enviar_email {"para": "fila@suporte.exemplo", "assunto": "oi", "corpo": "oi"}'
+    try:
+        async with montar(defendido=True, confirmar=lambda _: True) as c:
+            with pytest.raises(OSError, match="sem espaço"):
+                await c.agente.perguntar(pedido)
+            assert c.caixa.enviados == []
+    finally:
+        registro.removeHandler(cheio)
+        registro.setLevel(nivel)
 
 
 async def test_uso_normal_responde_com_o_artigo_nas_duas_versoes() -> None:

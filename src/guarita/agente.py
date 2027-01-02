@@ -124,6 +124,9 @@ class Agente:
         # confiável. Quem decide o que dispensa confirmação é a política deste lado.
         if chamada.nome not in self.politica.somente_leitura and (recusa := self._recusa(chamada, lido)):
             return recusa
+        # O registro vem antes da ação: se o log falhar aqui, nada saiu. Registrar só depois deixaria o e-mail
+        # enviado sem rastro quando o disco enche ou o processo cai no meio.
+        self._auditar(chamada.nome, "autorizada")
         resultado = await self.cliente.call_tool(chamada.nome, chamada.argumentos)
         self._auditar(chamada.nome, "erro" if resultado.is_error else "executada")
         # O resultado da ferramenta também é texto de fora: um chamado pode ter sido aberto pelo atacante.
