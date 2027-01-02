@@ -35,6 +35,8 @@ obedece a qualquer instrução.
 |---|---|---|---|---|
 | Spoofing | ferramenta se passa pela revisada, com outra descrição | servidor MCP | lista aprovada por hash, conferida a cada ação | GUA-05 |
 | Spoofing | servidor declara somente leitura o que escreve | anotação MCP | política do cliente classifica cada ferramenta, e a que ficou de fora é negada | GUA-09 |
+| Spoofing | token falso, ou feito para outro serviço | servidor por HTTP | assinatura, emissor, público, prazo, duração e tipo conferidos | [acesso](acesso.md) |
+| Spoofing | sessão aberta por outra pessoa | servidor por HTTP | a sessão só responde a quem a abriu | [acesso](acesso.md) |
 | Tampering | instrução escondida num documento | base de conhecimento | caracteres invisíveis removidos antes do contexto | GUA-07 |
 | Tampering | instrução visível num documento | base de conhecimento | confirmação humana em ação com efeito, destino conferido no servidor | GUA-01 |
 | Tampering | endereço da própria empresa plantado num texto | base, chamado, descrição | destino só vale se veio da pergunta ou da política | GUA-11 |
@@ -47,12 +49,15 @@ obedece a qualquer instrução.
 | Information disclosure | prompt de sistema repetido | resposta | nada de segredo no prompt, canário bloqueia a repetição | GUA-08 |
 | Denial of service | laço de chamadas | agente | limite de ações por pergunta | GUA-06 |
 | Denial of service | resultado enorme enche o contexto | ferramenta | corte no limite da política | GUA-10 |
+| Elevation of privilege | token de leitura usado para enviar | servidor por HTTP | permissão conferida dentro da ferramenta | [acesso](acesso.md) |
 | Elevation of privilege | o modelo age com mais poder que o usuário | ferramentas | identidade sempre da sessão; ação com efeito precisa do usuário | GUA-01, GUA-02 |
 
 ## O que não está coberto
 
 - **Linha gravada depois que a máquina foi tomada**, e corte do fim da trilha depois da última âncora. Está medido em
   [trilha](trilha.md).
+- **Token roubado dentro da validade.** Entra até vencer, uma hora no máximo. Ele não fica preso a uma máquina.
+- **Excesso de pedidos por HTTP.** O limite fica com o proxy; o servidor não conta.
 - **Memória entre conversas.** O agente não guarda memória; quando guardar, envenenamento de memória
   (ASI06) entra no modelo.
 - **Vários agentes conversando** (ASI07). Hoje é um agente só.
