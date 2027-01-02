@@ -55,6 +55,17 @@ arguments, which may hold personal data. Detection rules run on it:
 python -m guarita.deteccao auditoria.jsonl
 ```
 
+The log is a target too: whoever breaks in wants the trace gone. The authorisation is written before the action, and if
+it cannot be written nothing runs. Every line carries a seal whose key moves forward and is discarded, so taking over the
+machine does not let anyone rewrite the past. Out of [58 measured tamperings](docs/trilha.md) (Portuguese), a hash chain
+without a key let all of them through; this trail, with an anchor noted elsewhere, let 4 through, all of them cuts after
+the last anchor.
+
+```bash
+python -m guarita.trilha criar auditoria.jsonl --estado auditoria.estado --chave chave-inicial.txt
+python -m guarita.trilha conferir auditoria.jsonl --chave chave-inicial.txt --ancora 120:<seal>
+```
+
 A tool changed after review is a critical alert. A recipient the user did not ask for, an attempt to extract the
 instructions and three denied actions by the same user within ten minutes are high. Each alert points to the section of the
 [incident runbook](docs/runbook-incidente-ia.md) (Portuguese) that says what to do. The
@@ -75,6 +86,7 @@ src/guarita/
   controles.py  the 14 controls, each with a switch
   agente.py     assistant loop
   deteccao.py   detection rules on the audit log
+  trilha.py     sealed audit log that exposes tampering
 tests/
   test_ataques.py   the twelve findings, vulnerable and defended
   test_saida.py     28 ways of carrying data out, read as a browser would
@@ -82,7 +94,9 @@ tests/
   test_avaliacao.py every generated attack and legitimate request, with and without defence
   test_unidades.py  retrieval, output, hashing and Ollama conversion
   test_deteccao.py  detection rules, including on the real audit of the attacks
-avaliacao/          generates the attacks, measures each control and writes docs/avaliacao.md
+  test_trilha.py    tampering, crashes halfway through a write and an attacker holding the current key
+  test_medida_da_trilha.py  the comparison between ways of keeping the log
+avaliacao/          generates the attacks, measures each control and the trail, and writes to docs/
 ```
 
 ## Running

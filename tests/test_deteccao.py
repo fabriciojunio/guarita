@@ -108,3 +108,27 @@ def test_log_sem_alerta_sai_zero(tmp_path: Path) -> None:
 def test_uso_errado_e_arquivo_ausente_saem_dois(tmp_path: Path) -> None:
     assert principal([]) == 2
     assert principal([str(tmp_path / "nao-existe.jsonl")]) == 2
+
+
+def test_acao_autorizada_sem_desfecho_vira_alerta_medio() -> None:
+    alertas = detectar(
+        [
+            evento(0, "autorizada"),
+            evento(1, "executada"),
+            evento(2, "autorizada"),
+            evento(3, "erro"),
+            evento(4, "autorizada"),
+        ]
+    )
+    assert [(a.severidade, a.runbook, a.inicio) for a in alertas] == [
+        ("média", "#ação-sem-desfecho", INICIO + timedelta(minutes=4))
+    ]
+
+
+def test_desfecho_de_outra_ferramenta_ou_de_outro_usuario_nao_fecha_a_acao() -> None:
+    eventos = [
+        evento(0, "autorizada"),
+        evento(1, "executada", ferramenta="ler_chamado"),
+        evento(2, "executada", usuario="bruno"),
+    ]
+    assert [a.regra for a in detectar(eventos)] == ["ação autorizada sem desfecho"]

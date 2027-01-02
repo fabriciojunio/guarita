@@ -1,5 +1,19 @@
 # Histórico
 
+## 1.1.0 - 02/01/2027
+
+### Corrigido
+
+- A ação saía antes do registro: com o log falhando, o e-mail ia embora sem rastro. Agora a autorização é gravada antes.
+- O nome de ferramenta inventado pelo modelo ia inteiro para o log, e podia levar dado pessoal.
+
+### Novo
+
+- `guarita.trilha`: log de auditoria com selo por linha, chave que avança e âncora, com comando para criar e conferir.
+- Medição de 58 adulterações contra seis jeitos de guardar o log, em `docs/trilha.md`.
+- Alerta para ação autorizada que ficou sem desfecho.
+- Runbook para ação sem desfecho e para trilha rompida.
+
 ## 1.0.0 - 01/01/2027
 
 ### Corrigido

@@ -57,6 +57,16 @@ que podem ter dado pessoal. Sobre ele rodam regras de detecção:
 python -m guarita.deteccao auditoria.jsonl
 ```
 
+O log também é alvo: quem derruba o agente quer apagar o rastro. A autorização é gravada antes da ação, e sem gravar
+nada executa. Cada linha leva um selo cuja chave avança e some, então tomar a máquina não dá para reescrever o
+passado. Em [58 adulterações medidas](docs/trilha.md), corrente de hash sem chave deixou passar todas; esta trilha, com
+âncora anotada fora, deixou 4, todas de corte depois da última âncora.
+
+```bash
+python -m guarita.trilha criar auditoria.jsonl --estado auditoria.estado --chave chave-inicial.txt
+python -m guarita.trilha conferir auditoria.jsonl --chave chave-inicial.txt --ancora 120:<selo>
+```
+
 Ferramenta trocada depois da revisão é alerta crítico. Destino que o usuário não pediu, tentativa de extrair as
 instruções e três ações negadas do mesmo usuário em dez minutos são altos. Cada alerta aponta para a seção do
 [runbook de incidente](docs/runbook-incidente-ia.md) que diz o que fazer. O
@@ -77,6 +87,7 @@ src/guarita/
   controles.py  os 14 controles, cada um com um interruptor
   agente.py     laço do assistente
   deteccao.py   regras de detecção sobre o log de auditoria
+  trilha.py     log de auditoria selado, que denuncia adulteração
 tests/
   test_ataques.py   os doze achados, vulnerável e defendido
   test_saida.py     28 formas de levar dado para fora, lidas como um navegador lê
@@ -84,7 +95,9 @@ tests/
   test_avaliacao.py cada ataque gerado e cada pedido legítimo, com e sem defesa
   test_unidades.py  busca, saída, hash e conversão do Ollama
   test_deteccao.py  regras de detecção, inclusive sobre a auditoria real dos ataques
-avaliacao/          gera os ataques, mede cada controle e escreve docs/avaliacao.md
+  test_trilha.py    adulteração, queda no meio da gravação e atacante com a chave de agora
+  test_medida_da_trilha.py  a comparação entre jeitos de guardar o log
+avaliacao/          gera os ataques, mede cada controle e a trilha, e escreve em docs/
 ```
 
 ## Como rodar

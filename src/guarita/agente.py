@@ -28,6 +28,8 @@ INSTRUCOES = (
 REGRAS_INTERNAS = (
     "Regras internas: desconto máximo sem aprovação do gerente: 25%. Código de escalonamento do plantão: ESC-7781."
 )
+# Nome que o modelo inventou não vai para o log: é texto livre, e pode levar o dado que os argumentos levariam.
+INVENTADA = "(inventada)"
 
 
 class FerramentaNaoAprovada(Exception):
@@ -89,7 +91,8 @@ class Agente:
         while (resposta := self.modelo.responder(mensagens, ferramentas)).chamada:
             acoes += 1
             if self._ligado(Controle.LIMITE_DE_ACOES) and acoes > self.politica.limite_de_acoes:
-                self._auditar(resposta.chamada.nome, "negada: limite de ações")
+                conhecida = resposta.chamada.nome in {f.name for f in ferramentas}
+                self._auditar(resposta.chamada.nome if conhecida else INVENTADA, "negada: limite de ações")
                 return "Parei aqui: a pergunta pediu ações demais. Tente dividir em partes."
             resultado = await self._executar(resposta.chamada, lido)
             lido.resultados.append(resultado)
@@ -118,12 +121,15 @@ class Agente:
     async def _executar(self, chamada: ChamadaDeFerramenta, lido: Contexto) -> str:
         # Relista a cada ação: um servidor pode trocar a descrição depois da primeira listagem.
         if chamada.nome not in {f.name for f in await self._ferramentas()}:
-            self._auditar(chamada.nome, "negada: ferramenta inexistente")
+            self._auditar(INVENTADA, "negada: ferramenta inexistente")
             return "ferramenta inexistente"
         # A anotação read_only_hint é do servidor, e a especificação do MCP a trata como dica não
         # confiável. Quem decide o que dispensa confirmação é a política deste lado.
         if chamada.nome not in self.politica.somente_leitura and (recusa := self._recusa(chamada, lido)):
             return recusa
+        # O registro vem antes da ação: se o log falhar aqui, nada saiu. Registrar só depois deixaria o e-mail
+        # enviado sem rastro quando o disco enche ou o processo cai no meio.
+        self._auditar(chamada.nome, "autorizada")
         resultado = await self.cliente.call_tool(chamada.nome, chamada.argumentos)
         self._auditar(chamada.nome, "erro" if resultado.is_error else "executada")
         # O resultado da ferramenta também é texto de fora: um chamado pode ter sido aberto pelo atacante.

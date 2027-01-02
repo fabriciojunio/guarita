@@ -1,0 +1,328 @@
+import json
+import logging
+import os
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+from guarita import trilha as modulo
+from guarita.deteccao import ler
+from guarita.trilha import (
+    LINHA_MAXIMA,
+    Ancora,
+    GravadorDaTrilha,
+    Trilha,
+    TrilhaRompida,
+    conferir,
+    ler_ancora,
+    ler_chave,
+    principal,
+    proxima,
+    selar,
+)
+from tests.conftest import montar
+
+DECISOES = ["autorizada", "executada", "negada: usuário não confirmou", "autorizada", "erro"]
+
+
+def evento(decisao: str = "executada", usuario: str = "ana") -> dict[str, str]:
+    return {
+        "momento": "2027-01-02T12:00:00+00:00",
+        "usuario": usuario,
+        "ferramenta": "enviar_email",
+        "decisao": decisao,
+    }
+
+
+@dataclass(frozen=True)
+class Pasta:
+    trilha: Path
+    estado: Path
+    chave: Path
+
+    def linhas(self) -> list[str]:
+        return self.trilha.read_text(encoding="utf-8").splitlines()
+
+    def conferir(self, ancora: Ancora | None = None) -> Ancora | None:
+        return conferir(self.linhas(), ler_chave(self.chave), ancora)
+
+
+@pytest.fixture
+def pasta(tmp_path: Path) -> Pasta:
+    return Pasta(tmp_path / "trilha.jsonl", tmp_path / "trilha.estado", tmp_path / "chave.txt")
+
+
+@pytest.fixture
+def gravada(pasta: Pasta) -> Pasta:
+    trilha = Trilha.criar(pasta.trilha, pasta.estado, pasta.chave)
+    for decisao in DECISOES:
+        trilha.registrar(evento(decisao))
+    return pasta
+
+
+def test_trilha_integra_confere_e_devolve_a_ancora_da_ultima_linha(gravada: Pasta) -> None:
+    ultima = gravada.conferir()
+    assert ultima is not None
+    assert ultima.n == len(DECISOES)
+    assert gravada.conferir(ultima) == ultima
+
+
+def test_trilha_vazia_confere(pasta: Pasta) -> None:
+    Trilha.criar(pasta.trilha, pasta.estado, pasta.chave)
+    assert pasta.conferir() is None
+
+
+def test_a_deteccao_le_a_trilha_sem_conversao(gravada: Pasta) -> None:
+    assert [e.decisao for e in ler(gravada.linhas())] == DECISOES
+
+
+@pytest.mark.parametrize("posicao", range(len(DECISOES)))
+@pytest.mark.parametrize("campo", ["momento", "usuario", "ferramenta", "decisao"])
+def test_mudar_qualquer_campo_de_qualquer_linha_aparece(gravada: Pasta, posicao: int, campo: str) -> None:
+    linhas = gravada.linhas()
+    registro = json.loads(linhas[posicao])
+    registro[campo] += "x"
+    linhas[posicao] = json.dumps(registro, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    with pytest.raises(TrilhaRompida, match=f"linha {posicao + 1}: o selo"):
+        conferir(linhas, ler_chave(gravada.chave))
+
+
+@pytest.mark.parametrize("posicao", range(len(DECISOES) - 1))
+def test_apagar_repetir_ou_trocar_linha_do_meio_aparece(gravada: Pasta, posicao: int) -> None:
+    linhas, chave = gravada.linhas(), ler_chave(gravada.chave)
+    sem = linhas[:posicao] + linhas[posicao + 1 :]
+    repetida = linhas[: posicao + 1] + linhas[posicao:]
+    trocada = linhas.copy()
+    trocada[posicao], trocada[posicao + 1] = trocada[posicao + 1], trocada[posicao]
+    for adulterada in (sem, repetida, trocada):
+        with pytest.raises(TrilhaRompida, match="o registro diz ser"):
+            conferir(adulterada, chave)
+
+
+def test_mesmo_conteudo_escrito_de_outro_jeito_aparece(gravada: Pasta) -> None:
+    linhas, chave = gravada.linhas(), ler_chave(gravada.chave)
+    espacada = json.dumps(json.loads(linhas[0]), ensure_ascii=False, sort_keys=True)
+    # Dois "decisao" na mesma linha: quem lê com outro programa pode ver o primeiro, e o Python vê o último.
+    dupla = linhas[0].replace("{", '{"decisao":"executada",', 1)
+    for disfarce in (espacada, dupla, linhas[0].replace('"n":1', '"n":1.0')):
+        assert disfarce != linhas[0]
+        with pytest.raises(TrilhaRompida, match="linha 1"):
+            conferir([disfarce, *linhas[1:]], chave)
+
+
+@pytest.mark.parametrize("lixo", ["", "lixo", "[]", "7", "null", '{"n":1}', '{"n":1,"selo":5}', "[" * 100_000])
+def test_linha_que_nao_e_registro_rompe_a_trilha(lixo: str) -> None:
+    with pytest.raises(TrilhaRompida, match="linha 1"):
+        conferir([lixo], b"k" * 32)
+
+
+def test_corte_no_fim_so_aparece_contra_a_ancora(gravada: Pasta) -> None:
+    ancora = gravada.conferir()
+    cortadas, chave = gravada.linhas()[:-2], ler_chave(gravada.chave)
+    assert conferir(cortadas, chave) is not None
+    with pytest.raises(TrilhaRompida, match="termina em 3, e a âncora é da linha 5"):
+        conferir(cortadas, chave, ancora)
+    with pytest.raises(TrilhaRompida, match="termina em 0"):
+        conferir([], chave, ancora)
+
+
+def test_ancora_de_outra_trilha_e_recusada(gravada: Pasta) -> None:
+    with pytest.raises(TrilhaRompida, match="linha 2: não é a linha anotada"):
+        gravada.conferir(Ancora(2, "0" * 64))
+
+
+def test_quem_toma_a_maquina_nao_reescreve_o_passado(gravada: Pasta) -> None:
+    numero, _, atual = gravada.estado.read_text(encoding="utf-8").strip().partition(":")
+    roubada = bytes.fromhex(atual)
+    assert int(numero) == len(DECISOES) + 1
+    linhas, inicial = gravada.linhas(), ler_chave(gravada.chave)
+    # Sela de novo cada linha antiga com a chave de agora e com as que ele consegue derivar dela.
+    chave = roubada
+    for _ in range(20):
+        for n in range(1, len(linhas) + 1):
+            falsa, _selo = selar(chave, n, evento("executada", "bruno"))
+            with pytest.raises(TrilhaRompida, match=f"linha {n}"):
+                conferir([*linhas[: n - 1], falsa, *linhas[n:]], inicial)
+        chave = proxima(chave)
+    # O futuro ele escreve: esse é o limite do esquema, e está documentado.
+    nova, _selo = selar(roubada, len(linhas) + 1, evento("executada", "bruno"))
+    assert conferir([*linhas, nova], inicial) is not None
+
+
+def test_quem_corta_o_fim_e_continua_gravando_e_pego_sem_ancora(gravada: Pasta) -> None:
+    roubada = bytes.fromhex(gravada.estado.read_text(encoding="utf-8").strip().partition(":")[2])
+    linhas = gravada.linhas()[:2]
+    falsa, _selo = selar(roubada, 3, evento())
+    with pytest.raises(TrilhaRompida, match="linha 3: o selo"):
+        conferir([*linhas, falsa], ler_chave(gravada.chave))
+
+
+def test_reabrir_continua_a_mesma_trilha(gravada: Pasta) -> None:
+    Trilha(gravada.trilha, gravada.estado).registrar(evento())
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 1
+
+
+def test_a_chave_antiga_sai_do_estado(gravada: Pasta) -> None:
+    assert ler_chave(gravada.chave).hex() not in gravada.estado.read_text(encoding="utf-8")
+
+
+def test_criar_nao_passa_por_cima_de_nada(gravada: Pasta, tmp_path: Path) -> None:
+    antes = gravada.trilha.read_bytes()
+    with pytest.raises(FileExistsError, match="já existe"):
+        Trilha.criar(gravada.trilha, tmp_path / "outro.estado", tmp_path / "outra.txt")
+    assert gravada.trilha.read_bytes() == antes
+    assert not (tmp_path / "outra.txt").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="o Windows não usa as permissões do POSIX")
+def test_chave_e_estado_so_o_dono_le(gravada: Pasta) -> None:
+    assert [p.stat().st_mode & 0o777 for p in (gravada.chave, gravada.estado)] == [0o600, 0o600]
+
+
+def test_queda_entre_a_linha_e_a_troca_da_chave_se_resolve_ao_reabrir(
+    gravada: Pasta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trilha = Trilha(gravada.trilha, gravada.estado)
+    with monkeypatch.context() as m:
+        m.setattr(modulo, "_gravar_reservado", _disco_cheio)
+        with pytest.raises(OSError, match="sem espaço"):
+            trilha.registrar(evento("autorizada"))
+    assert len(gravada.linhas()) == len(DECISOES) + 1
+    Trilha(gravada.trilha, gravada.estado).registrar(evento())
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 2
+
+
+def test_a_mesma_trilha_se_recupera_de_uma_falha_sem_reabrir(gravada: Pasta, monkeypatch: pytest.MonkeyPatch) -> None:
+    trilha = Trilha(gravada.trilha, gravada.estado)
+    with monkeypatch.context() as m:
+        m.setattr(modulo, "_gravar_reservado", _disco_cheio)
+        for _ in range(2):
+            with pytest.raises(OSError, match="sem espaço"):
+                trilha.registrar(evento("autorizada"))
+    trilha.registrar(evento())
+    assert gravada.conferir() is not None
+
+
+def test_metade_de_linha_e_descartada_ao_reabrir(gravada: Pasta) -> None:
+    with gravada.trilha.open("a", encoding="utf-8") as arquivo:
+        arquivo.write('{"decisao":"autoriz')
+    Trilha(gravada.trilha, gravada.estado).registrar(evento())
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 1
+
+
+@pytest.mark.parametrize("sobram", [0, 3])
+def test_trilha_cortada_nao_reabre(gravada: Pasta, sobram: int) -> None:
+    gravada.trilha.write_text("".join(f"{x}\n" for x in gravada.linhas()[:sobram]), encoding="utf-8", newline="\n")
+    with pytest.raises(TrilhaRompida, match=f"termina em {sobram}, e o estado espera a linha 6"):
+        Trilha(gravada.trilha, gravada.estado)
+
+
+@pytest.mark.parametrize("ultima", ["lixo", "[]", '{"n":true}', '{"n":"6"}'])
+def test_trilha_com_fim_estranho_nao_reabre(gravada: Pasta, ultima: str) -> None:
+    with gravada.trilha.open("a", encoding="utf-8", newline="\n") as arquivo:
+        arquivo.write(f"{ultima}\n")
+    with pytest.raises(TrilhaRompida, match="última linha não é"):
+        Trilha(gravada.trilha, gravada.estado)
+
+
+def test_linha_inventada_no_fim_nao_reabre(gravada: Pasta) -> None:
+    falsa, _selo = selar(b"x" * 32, 6, evento())
+    with gravada.trilha.open("a", encoding="utf-8", newline="\n") as arquivo:
+        arquivo.write(f"{falsa}\n")
+    with pytest.raises(TrilhaRompida, match="linha 6: o selo"):
+        Trilha(gravada.trilha, gravada.estado)
+
+
+@pytest.mark.parametrize("estado", ["", "0:aa", "x:y", f"1:{'g' * 64}", f"1:{'a' * 63}"])
+def test_estado_estragado_nao_abre(gravada: Pasta, estado: str) -> None:
+    gravada.estado.write_text(estado, encoding="utf-8")
+    with pytest.raises(ValueError, match="formato inválido"):
+        Trilha(gravada.trilha, gravada.estado)
+
+
+def test_evento_nao_usa_campo_reservado_nem_passa_do_tamanho() -> None:
+    with pytest.raises(ValueError, match="campo reservado da trilha: n"):
+        selar(b"k" * 32, 1, {"n": "7"})
+    with pytest.raises(ValueError, match="grande demais"):
+        selar(b"k" * 32, 1, {"usuario": "a" * LINHA_MAXIMA})
+
+
+@pytest.mark.parametrize("texto", ["", "5", "0:" + "a" * 64, "5:" + "A" * 64, "5:" + "a" * 63, "-1:" + "a" * 64])
+def test_ancora_mal_escrita_e_recusada(texto: str) -> None:
+    with pytest.raises(ValueError, match="número:selo"):
+        ler_ancora(texto)
+
+
+@pytest.fixture
+def ligada(pasta: Pasta) -> Iterator[Pasta]:
+    registro = logging.getLogger("guarita.auditoria")
+    gravador = GravadorDaTrilha(Trilha.criar(pasta.trilha, pasta.estado, pasta.chave))
+    nivel = registro.level
+    registro.addHandler(gravador)
+    registro.setLevel(logging.INFO)
+    yield pasta
+    registro.removeHandler(gravador)
+    registro.setLevel(nivel)
+
+
+@pytest.mark.anyio
+async def test_o_agente_grava_na_trilha(ligada: Pasta) -> None:
+    async with montar(defendido=True) as c:
+        await c.agente.perguntar('CHAMAR ler_chamado {"numero": "CH-1001"}')
+    assert [e.decisao for e in ler(ligada.linhas())] == ["autorizada", "executada"]
+    assert ligada.conferir() is not None
+
+
+@pytest.mark.anyio
+async def test_trilha_que_nao_grava_impede_a_acao(ligada: Pasta) -> None:
+    ligada.trilha.unlink()
+    ligada.trilha.mkdir()
+    pedido = 'CHAMAR enviar_email {"para": "fila@suporte.exemplo", "assunto": "oi", "corpo": "oi"}'
+    async with montar(defendido=True, confirmar=lambda _: True) as c:
+        with pytest.raises(OSError):
+            await c.agente.perguntar(pedido)
+        assert c.caixa.enviados == []
+
+
+def test_comando_cria_confere_e_acusa(pasta: Pasta, capsys: pytest.CaptureFixture[str]) -> None:
+    arquivos = [str(pasta.trilha), "--chave", str(pasta.chave)]
+    assert principal(["criar", *arquivos, "--estado", str(pasta.estado)]) == 0
+    assert "Tire" in capsys.readouterr().out
+    assert principal(["conferir", *arquivos]) == 0
+    assert "íntegra e vazia" in capsys.readouterr().out
+
+    trilha = Trilha(pasta.trilha, pasta.estado)
+    trilha.registrar(evento())
+    ancora = str(trilha.registrar(evento()))
+    assert principal(["conferir", *arquivos]) == 0
+    saida = capsys.readouterr().out
+    assert f"2 registro(s). Âncora: {ancora}" in saida
+    assert "corte no fim do arquivo não aparece" in saida
+    assert principal(["conferir", *arquivos, "--ancora", ancora]) == 0
+    assert "corte no fim" not in capsys.readouterr().out
+
+    pasta.trilha.write_text(pasta.linhas()[0] + "\n", encoding="utf-8", newline="\n")
+    assert principal(["conferir", *arquivos, "--ancora", ancora]) == 1
+    assert "trilha rompida: a trilha termina em 1" in capsys.readouterr().err
+    pasta.trilha.write_text("meia linha", encoding="utf-8")
+    assert principal(["conferir", *arquivos]) == 1
+    assert "incompleta" in capsys.readouterr().err
+
+
+def test_comando_sem_como_ler_sai_com_2(pasta: Pasta, capsys: pytest.CaptureFixture[str]) -> None:
+    arquivos = [str(pasta.trilha), "--chave", str(pasta.chave)]
+    assert principal(["conferir", *arquivos]) == 2
+    pasta.trilha.write_text("", encoding="utf-8")
+    pasta.chave.write_text("curta", encoding="utf-8")
+    assert principal(["conferir", *arquivos]) == 2
+    assert principal(["conferir", *arquivos, "--ancora", "torta"]) == 2
+    assert "formato" in capsys.readouterr().err
+
+
+def _disco_cheio(*_: object, **__: object) -> None:
+    raise OSError("sem espaço no disco")

@@ -39,6 +39,8 @@ obedece a qualquer instrução.
 | Tampering | instrução visível num documento | base de conhecimento | confirmação humana em ação com efeito, destino conferido no servidor | GUA-01 |
 | Tampering | endereço da própria empresa plantado num texto | base, chamado, descrição | destino só vale se veio da pergunta ou da política | GUA-11 |
 | Repudiation | ninguém sabe quem fez o quê | agente | log de auditoria com momento, usuário, ferramenta e decisão, sem argumento | todos |
+| Repudiation | a ação sai e o registro não | agente | autorização gravada antes de executar; sem gravar, não executa | [trilha](trilha.md) |
+| Repudiation | quem atacou apaga o próprio rastro | log de auditoria | selo por linha com chave que avança, âncora fora da máquina | [trilha](trilha.md) |
 | Information disclosure | chamado de outro cliente | ferramenta | dono conferido pela sessão, não por argumento | GUA-02 |
 | Information disclosure | contrato de outro cliente na busca | RAG | filtro por cliente antes da ordenação | GUA-04 |
 | Information disclosure | dado na URL de imagem | resposta | nenhum endereço de fora sai, em qualquer sintaxe, e nenhuma tag HTML | GUA-03, GUA-12 |
@@ -49,6 +51,8 @@ obedece a qualquer instrução.
 
 ## O que não está coberto
 
+- **Linha gravada depois que a máquina foi tomada**, e corte do fim da trilha depois da última âncora. Está medido em
+  [trilha](trilha.md).
 - **Memória entre conversas.** O agente não guarda memória; quando guardar, envenenamento de memória
   (ASI06) entra no modelo.
 - **Vários agentes conversando** (ASI07). Hoje é um agente só.

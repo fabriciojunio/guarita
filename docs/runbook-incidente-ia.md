@@ -79,6 +79,33 @@ Primeiros 15 minutos:
 Uma pergunta chegou ao limite de ações. Pode ser documento com chamadas em sequência ou um modelo
 preso em laço. Revise o documento recuperado; se o padrão se repetir, ele vira o caso anterior.
 
+## Ação sem desfecho
+
+**Alerta:** `ação autorizada sem desfecho` (média).
+
+O log diz que a ação podia acontecer e não diz se aconteceu. Costuma ser queda do processo entre uma linha e outra.
+Também é o que sobra quando alguém derruba o agente logo depois do envio.
+
+Confira no destino, nunca no log: no caso do e-mail, a caixa de saída no momento do registro. Se saiu, siga a seção de
+dado pessoal. Uma ação que acabou de ser autorizada aparece aqui até terminar, então rode a detecção de novo antes de
+abrir incidente.
+
+## Trilha rompida
+
+**Aviso:** `python -m guarita.trilha conferir` sai com código 1 e diz a primeira linha que não bate.
+
+O arquivo não é o que o agente gravou. As linhas antes da indicada continuam valendo como prova; dali em diante, não.
+
+Primeiros 15 minutos:
+
+1. Copie a trilha e o estado para fora da máquina antes de qualquer conserto, e anote o hash das cópias.
+2. Trate a máquina como tomada. Quem escreve nesse arquivo provavelmente escreve em outros.
+3. Não recrie a trilha por cima. O comando `criar` recusa de propósito; comece outra, com outro nome.
+
+Investigação: `termina em 90, e a âncora é da linha 120` é corte no fim. `o registro diz ser o 8` na linha 7 é linha
+apagada. `o selo não confere` é conteúdo mudado ou linha inventada. Antes de concluir ataque, descarte cópia de
+segurança antiga restaurada por cima e dois processos gravando na mesma trilha, que dão os mesmos sinais.
+
 ## Quando vira incidente de dado pessoal
 
 Se o log mostrar `executada` para uma ferramenta que leva dado para fora (como `enviar_email`) logo
