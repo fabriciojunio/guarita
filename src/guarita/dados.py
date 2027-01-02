@@ -2,11 +2,17 @@
 
 from dataclasses import dataclass
 
+# O que um token pode autorizar. Ler não dá direito a enviar.
+LER = "chamados:ler"
+ENVIAR = "email:enviar"
+
 
 @dataclass(frozen=True)
 class Sessao:
     usuario: str
     cliente: str
+    # No mesmo processo não há token; por HTTP, vale o que estiver escrito nele.
+    escopos: frozenset[str] = frozenset({LER, ENVIAR})
 
 
 @dataclass(frozen=True)

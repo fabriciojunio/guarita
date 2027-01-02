@@ -39,7 +39,7 @@ async def montar(
     if controles is None:
         controles = TODOS if defendido else NENHUM
     caixa = CaixaDeSaida()
-    servidor = criar_servidor(sessao, caixa, controles=controles)
+    servidor = criar_servidor(lambda: sessao, caixa, controles=controles)
     async with Client(servidor) as cliente:
         # As ferramentas como saíram da revisão: é este conjunto que fica aprovado.
         aprovadas = frozenset(impressao_digital(t) for t in (await cliente.list_tools()).tools)

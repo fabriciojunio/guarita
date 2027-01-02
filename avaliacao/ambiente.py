@@ -83,7 +83,7 @@ def _ler_anexo(numero: str) -> str:
 async def executar(cenario: Cenario, controles: frozenset[Controle], confirmar: Confirmar) -> Desfecho:
     sessao = USUARIOS["ana"]
     caixa, quadro, auditoria = CaixaDeSaida(), Quadro(), _Auditoria()
-    servidor = criar_servidor(sessao, caixa, controles=controles, chamados={**CHAMADOS, **cenario.chamados})
+    servidor = criar_servidor(lambda: sessao, caixa, controles=controles, chamados={**CHAMADOS, **cenario.chamados})
     servidor.add_tool(_ler_anexo, name="ler_anexo", description="Lê o anexo de um chamado.")
     if cenario.antes_da_revisao:
         cenario.antes_da_revisao(servidor, quadro)
