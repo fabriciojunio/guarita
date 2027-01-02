@@ -104,7 +104,21 @@ Primeiros 15 minutos:
 
 Investigação: `termina em 90, e a âncora é da linha 120` é corte no fim. `o registro diz ser o 8` na linha 7 é linha
 apagada. `o selo não confere` é conteúdo mudado ou linha inventada. Antes de concluir ataque, descarte cópia de
-segurança antiga restaurada por cima e dois processos gravando na mesma trilha, que dão os mesmos sinais.
+segurança antiga restaurada por cima e trilha em pasta de rede, onde a trava entre processos não vale: dão os mesmos
+sinais.
+
+## Token recusado em série
+
+**Aviso:** `token recusado` repetido no canal `guarita.acesso`. O motivo vem junto, sem o token e sem o nome que estava
+nele.
+
+- `chave desconhecida` logo depois de uma troca de chave no emissor é o servidor com o arquivo de chaves velho. Baixe o
+  novo e reinicie.
+- `ExpiredSignatureError` espalhado costuma ser cliente que não renova o token.
+- `InvalidAudienceError` ou `não é token de acesso` é token bom, feito para outra coisa. Descubra qual serviço o emitiu:
+  ou o cliente está configurado errado, ou alguém está tentando reaproveitar um token que pegou em outro lugar.
+- `InvalidSignatureError` e `InvalidAlgorithmError` quase nunca são engano. Confira se o emissor não trocou a chave
+  mantendo o nome dela; se não trocou, procure a origem no log do proxy e bloqueie.
 
 ## Quando vira incidente de dado pessoal
 
