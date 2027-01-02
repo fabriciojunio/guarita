@@ -1,5 +1,24 @@
 # Histórico
 
+## 1.2.0 - 02/01/2027
+
+### Corrigido
+
+- Dois processos na mesma trilha produziam número repetido, e a conferência acusava uma adulteração que não existiu.
+- A conferência carregava a trilha inteira na memória.
+
+### Novo
+
+- Servidor por HTTP com token de acesso conferido: emissor, público, prazo, duração, tipo e permissão.
+- Medição de 19 tokens falsos contra o servidor, em `docs/acesso.md`.
+- Ler chamado e enviar e-mail são permissões separadas.
+- A conferência da trilha aceita várias âncoras e diz quantas linhas ficaram depois da última.
+- A âncora sai sozinha, a cada 50 linhas, pelo canal `guarita.ancora`.
+
+### Mudou
+
+- `criar_servidor` recebe uma função que devolve a sessão, e não a sessão pronta.
+
 ## 1.1.0 - 02/01/2027
 
 ### Corrigido
