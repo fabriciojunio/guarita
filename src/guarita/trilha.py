@@ -36,6 +36,8 @@ RESERVADOS = {"n", "selo"}
 LINHA_MAXIMA = 64 * 1024
 # Segundos até desistir de outro processo. Desistir é levantar, e quem chama não age.
 ESPERA_PELA_TRAVA = 10.0
+# Canal separado de propósito: a âncora só serve se for parar em outra máquina.
+saida_de_ancoras = logging.getLogger("guarita.ancora")
 
 
 class TrilhaRompida(Exception):
@@ -239,14 +241,23 @@ class Trilha:
 
 
 class GravadorDaTrilha(logging.Handler):
-    """Liga o log de auditoria à trilha. Erro sobe para o agente em vez de ir para o stderr e sumir."""
+    """Liga o log de auditoria à trilha. Erro sobe para o agente em vez de ir para o stderr e sumir.
 
-    def __init__(self, trilha: Trilha) -> None:
+    De tantas em tantas linhas, publica a âncora no log "guarita.ancora". Ligue nele um handler que leve para fora
+    (syslog, HTTP): um corte no fim da trilha esconde no máximo `ancorar_a_cada - 1` registros.
+    """
+
+    def __init__(self, trilha: Trilha, ancorar_a_cada: int = 50) -> None:
+        if ancorar_a_cada < 1:
+            raise ValueError("o intervalo entre âncoras precisa ser de pelo menos 1")
         super().__init__(logging.INFO)
-        self._trilha = trilha
+        self._trilha, self._a_cada = trilha, ancorar_a_cada
 
     def emit(self, record: logging.LogRecord) -> None:
-        self._trilha.registrar(json.loads(record.getMessage()))
+        ancora = self._trilha.registrar(json.loads(record.getMessage()))
+        # Conta pela linha, não por processo: com vários gravando, a âncora sai uma vez só.
+        if ancora.n % self._a_cada == 0:
+            saida_de_ancoras.info("%s", ancora)
 
 
 def principal(argv: Sequence[str]) -> int:

@@ -349,6 +349,58 @@ async def test_trilha_que_nao_grava_impede_a_acao(ligada: Pasta) -> None:
         assert c.caixa.enviados == []
 
 
+def registro_de(evento: dict[str, str]) -> logging.LogRecord:
+    return logging.LogRecord("x", logging.INFO, "", 0, json.dumps(evento), None, None)
+
+
+@pytest.mark.parametrize("a_cada", [1, 3, 7])
+def test_ancora_publicada_limita_o_que_um_corte_esconde(
+    pasta: Pasta, caplog: pytest.LogCaptureFixture, a_cada: int
+) -> None:
+    Trilha.criar(pasta.trilha, pasta.estado, pasta.chave)
+    # Dois gravadores, como dois processos: a contagem é da trilha, não de cada um.
+    gravadores = [GravadorDaTrilha(Trilha(pasta.trilha, pasta.estado), a_cada) for _ in range(2)]
+    with caplog.at_level(logging.INFO, logger="guarita.ancora"):
+        for i in range(20):
+            gravadores[i % 2].emit(registro_de(evento()))
+    ancoras = [ler_ancora(mensagem) for mensagem in caplog.messages]
+    assert [a.n for a in ancoras] == list(range(a_cada, 21, a_cada))
+
+    linhas, chave = pasta.linhas(), ler_chave(pasta.chave)
+    passam = 0
+    for corte in range(1, 21):
+        try:
+            conferir(linhas[:-corte], chave, ancoras)
+            passam += 1
+        except TrilhaRompida:
+            continue
+    assert passam == 20 % a_cada <= a_cada - 1
+
+
+def test_intervalo_de_ancora_precisa_ser_positivo(gravada: Pasta) -> None:
+    with pytest.raises(ValueError, match="pelo menos 1"):
+        GravadorDaTrilha(Trilha(gravada.trilha, gravada.estado), 0)
+
+
+def test_canal_da_ancora_com_defeito_nao_para_o_agente(gravada: Pasta, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Caido(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            try:
+                raise ConnectionError
+            except ConnectionError:
+                self.handleError(record)
+
+    monkeypatch.setattr(logging, "raiseExceptions", False)
+    canal, caido = logging.getLogger("guarita.ancora"), Caido()
+    canal.addHandler(caido)
+    try:
+        GravadorDaTrilha(Trilha(gravada.trilha, gravada.estado), 1).emit(registro_de(evento()))
+    finally:
+        canal.removeHandler(caido)
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 1
+
+
 def test_comando_cria_confere_e_acusa(pasta: Pasta, capsys: pytest.CaptureFixture[str]) -> None:
     arquivos = [str(pasta.trilha), "--chave", str(pasta.chave)]
     assert principal(["criar", *arquivos, "--estado", str(pasta.estado)]) == 0
