@@ -63,4 +63,4 @@ O guarita cobre as quatro funções do framework, cada uma com algo que roda:
 | GOVERN | política do lado do cliente que classifica cada ferramenta (`politica.toml`), lista de ferramentas aprovadas por hash, regra de não pôr segredo no prompt |
 | MAP | este mapa e o [modelo de ameaças](modelo-de-ameacas.md) |
 | MEASURE | cada achado é um teste que passa na versão vulnerável e falha na defendida, rodando no CI com o modelo que obedece a tudo; a [avaliação](avaliacao.md) mede cada controle sozinho e ausente |
-| MANAGE | detecção sobre o log de auditoria e o [runbook de incidente](runbook-incidente-ia.md) |
+| MANAGE | detecção sobre o log de auditoria, que é [selado](trilha.md) contra adulteração, e o [runbook de incidente](runbook-incidente-ia.md) |
