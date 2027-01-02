@@ -22,7 +22,7 @@ import re
 import secrets
 import sys
 import threading
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -139,11 +139,14 @@ def ler_chave(caminho: Path) -> bytes:
     return _ler_chave(caminho.read_text(encoding="utf-8").strip())
 
 
-def _linhas(caminho: Path) -> list[str]:
-    texto = caminho.read_text(encoding="utf-8")
-    if texto and not texto.endswith("\n"):
-        raise TrilhaRompida("a última linha está incompleta")
-    return texto.split("\n")[:-1]
+def _linhas(caminho: Path) -> Iterator[str]:
+    """Uma linha por vez: a trilha cresce sem parar e não precisa caber na memória."""
+    with caminho.open(encoding="utf-8", newline="\n") as arquivo:
+        # O limite vale também para quem trocou o arquivo por uma linha só, sem fim.
+        while linha := arquivo.readline(LINHA_MAXIMA + 1):
+            if not linha.endswith("\n"):
+                raise TrilhaRompida("há uma linha incompleta ou grande demais")
+            yield linha[:-1]
 
 
 class Trilha:

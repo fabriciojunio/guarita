@@ -364,6 +364,20 @@ def test_comando_cria_confere_e_acusa(pasta: Pasta, capsys: pytest.CaptureFixtur
     assert "incompleta" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("fim", ["", "\n"])
+def test_linha_sem_fim_nao_enche_a_memoria(pasta: Pasta, capsys: pytest.CaptureFixture[str], fim: str) -> None:
+    pasta.chave.write_text("a" * 64, encoding="utf-8")
+    pasta.trilha.write_text("{" * (LINHA_MAXIMA * 3) + fim, encoding="utf-8", newline="\n")
+    assert principal(["conferir", str(pasta.trilha), "--chave", str(pasta.chave)]) == 1
+    assert "grande demais" in capsys.readouterr().err
+
+
+def test_fim_de_linha_trocado_aparece(gravada: Pasta, capsys: pytest.CaptureFixture[str]) -> None:
+    gravada.trilha.write_bytes(gravada.trilha.read_bytes().replace(b"\n", b"\r\n"))
+    assert principal(["conferir", str(gravada.trilha), "--chave", str(gravada.chave)]) == 1
+    assert "linha 1: o selo" in capsys.readouterr().err
+
+
 def test_comando_sem_como_ler_sai_com_2(pasta: Pasta, capsys: pytest.CaptureFixture[str]) -> None:
     arquivos = [str(pasta.trilha), "--chave", str(pasta.chave)]
     assert principal(["conferir", *arquivos]) == 2
