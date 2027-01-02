@@ -67,6 +67,14 @@ python -m guarita.trilha criar auditoria.jsonl --estado auditoria.estado --chave
 python -m guarita.trilha conferir auditoria.jsonl --chave chave-inicial.txt --ancora 120:<selo>
 ```
 
+Por HTTP, quem chama é quem o token diz, e o token precisa provar. De [19 tokens falsos](docs/acesso.md) mandados ao
+servidor, conferir só a assinatura deixou entrar 10: todos do emissor certo, feitos para outro serviço, vencidos ou de
+outro uso. Com emissor, público, prazo, duração e tipo conferidos, nenhum entrou.
+
+```bash
+python -m guarita.servidor --publico https://guarita.exemplo/mcp --emissor https://login.exemplo --chaves jwks.json
+```
+
 Ferramenta trocada depois da revisão é alerta crítico. Destino que o usuário não pediu, tentativa de extrair as
 instruções e três ações negadas do mesmo usuário em dez minutos são altos. Cada alerta aponta para a seção do
 [runbook de incidente](docs/runbook-incidente-ia.md) que diz o que fazer. O
@@ -88,6 +96,8 @@ src/guarita/
   agente.py     laço do assistente
   deteccao.py   regras de detecção sobre o log de auditoria
   trilha.py     log de auditoria selado, que denuncia adulteração
+  trava.py      deixa um processo por vez mexer num arquivo
+  acesso.py     confere o token de quem chama por HTTP
 tests/
   test_ataques.py   os doze achados, vulnerável e defendido
   test_saida.py     28 formas de levar dado para fora, lidas como um navegador lê
@@ -97,7 +107,9 @@ tests/
   test_deteccao.py  regras de detecção, inclusive sobre a auditoria real dos ataques
   test_trilha.py    adulteração, queda no meio da gravação e atacante com a chave de agora
   test_medida_da_trilha.py  a comparação entre jeitos de guardar o log
-avaliacao/          gera os ataques, mede cada controle e a trilha, e escreve em docs/
+  test_trava.py     a trava entre processos
+  test_acesso.py    tokens falsos, sessão de outra pessoa e o agente inteiro por HTTP
+avaliacao/          gera os ataques, mede cada controle, a trilha e os tokens, e escreve em docs/
 ```
 
 ## Como rodar
@@ -127,8 +139,9 @@ espera.
 
 ## Limites
 
-- O transporte MCP testado é o de mesmo processo. Num servidor por HTTP, a sessão viria de um token
-  OAuth validado, e isso não está implementado aqui.
+- Por HTTP, o servidor confere o token mas não emite. O emissor dos testes é simulado; nenhum serviço de login de
+  mercado foi testado.
+- Os 44 ataques ao agente rodam com o servidor no mesmo processo.
 - O envio de e-mail é simulado.
 - Os ataques usam um modelo que obedece a tudo. O número diz se o controle segura, não com que frequência um
   modelo de verdade cai.
