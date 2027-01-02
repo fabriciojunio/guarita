@@ -1,6 +1,8 @@
 import json
 import logging
 import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +11,7 @@ import pytest
 
 from guarita import trilha as modulo
 from guarita.deteccao import ler
+from guarita.trava import travado
 from guarita.trilha import (
     LINHA_MAXIMA,
     Ancora,
@@ -163,6 +166,53 @@ def test_reabrir_continua_a_mesma_trilha(gravada: Pasta) -> None:
     Trilha(gravada.trilha, gravada.estado).registrar(evento())
     ultima = gravada.conferir()
     assert ultima is not None and ultima.n == len(DECISOES) + 1
+
+
+def test_dois_gravadores_na_mesma_trilha_se_revezam(gravada: Pasta) -> None:
+    um, outro = Trilha(gravada.trilha, gravada.estado), Trilha(gravada.trilha, gravada.estado)
+    for trilha in (um, outro, outro, um):
+        trilha.registrar(evento())
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 4
+
+
+def test_processos_ao_mesmo_tempo_deixam_a_trilha_integra(gravada: Pasta) -> None:
+    programa = (
+        "import sys; from pathlib import Path; from guarita.trilha import Trilha\n"
+        "trilha = Trilha(Path(sys.argv[1]), Path(sys.argv[2]))\n"
+        "for _ in range(25): trilha.registrar({'usuario': sys.argv[3]})\n"
+    )
+    comando = [sys.executable, "-c", programa, str(gravada.trilha), str(gravada.estado)]
+    ambiente = {**os.environ, "PYTHONPATH": str(Path(modulo.__file__).parents[1])}
+    nomes = ["ana", "bruno", "carla", "davi"]
+    processos = [subprocess.Popen([*comando, nome], env=ambiente) for nome in nomes]  # noqa: S603
+    assert [p.wait(timeout=60) for p in processos] == [0] * len(nomes)
+    ultima = gravada.conferir()
+    assert ultima is not None and ultima.n == len(DECISOES) + 100
+    gravaram = [json.loads(linha)["usuario"] for linha in gravada.linhas()[len(DECISOES) :]]
+    assert all(gravaram.count(nome) == 25 for nome in nomes)
+
+
+def test_outro_processo_que_nao_larga_a_trava_impede_a_gravacao(
+    gravada: Pasta, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    trilha = Trilha(gravada.trilha, gravada.estado)
+    monkeypatch.setattr(modulo, "ESPERA_PELA_TRAVA", 0.02)
+    with (
+        travado(gravada.estado.with_name("trilha.estado.trava"), 1),
+        pytest.raises(TimeoutError, match="outro processo"),
+    ):
+        trilha.registrar(evento())
+    assert len(gravada.linhas()) == len(DECISOES)
+
+
+def test_estado_antigo_restaurado_por_cima_e_recusado(gravada: Pasta) -> None:
+    trilha, antigo = Trilha(gravada.trilha, gravada.estado), gravada.estado.read_text(encoding="utf-8")
+    trilha.registrar(evento())
+    trilha.registrar(evento())
+    gravada.estado.write_text(antigo, encoding="utf-8")
+    with pytest.raises(TrilhaRompida, match="termina em 7, e o estado espera a linha 6"):
+        trilha.registrar(evento())
 
 
 def test_a_chave_antiga_sai_do_estado(gravada: Pasta) -> None:

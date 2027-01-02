@@ -26,12 +26,16 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from guarita.trava import travado
+
 TAMANHO_DA_CHAVE = 32
 # Todo registro selado começa com "{", então este texto nunca é confundido com um.
 PASSO = b"guarita: proxima chave da trilha"
 RESERVADOS = {"n", "selo"}
 # A retomada lê só o fim do arquivo, então nenhuma linha pode passar disto.
 LINHA_MAXIMA = 64 * 1024
+# Segundos até desistir de outro processo. Desistir é levantar, e quem chama não age.
+ESPERA_PELA_TRAVA = 10.0
 
 
 class TrilhaRompida(Exception):
@@ -143,17 +147,16 @@ def _linhas(caminho: Path) -> list[str]:
 
 
 class Trilha:
-    """Grava uma linha por vez, de um processo só. Não conseguiu gravar, levanta: quem chama não age."""
+    """Grava uma linha por vez, mesmo com vários processos. Não conseguiu gravar, levanta: quem chama não age."""
 
     def __init__(self, caminho: Path, estado: Path) -> None:
         self._caminho, self._estado = caminho, estado
-        self._trava = threading.Lock()
-        numero, _, chave = estado.read_text(encoding="utf-8").strip().partition(":")
-        if not re.fullmatch(r"[1-9]\d{0,17}", numero):
-            raise ValueError("estado da trilha em formato inválido")
-        self._n, self._chave = int(numero), _ler_chave(chave)
-        self._em_duvida = True
-        self._retomar()
+        self._vez = threading.Lock()
+        self._trava = estado.with_name(f"{estado.name}.trava")
+        with travado(self._trava, ESPERA_PELA_TRAVA):
+            self._n, self._chave = self._ler_estado()
+            self._em_duvida = True
+            self._retomar()
 
     @classmethod
     def criar(cls, caminho: Path, estado: Path, chave_inicial: Path) -> "Trilha":
@@ -167,8 +170,10 @@ class Trilha:
         return cls(caminho, estado)
 
     def registrar(self, evento: Mapping[str, str]) -> Ancora:
-        with self._trava:
-            if self._em_duvida:
+        with self._vez, travado(self._trava, ESPERA_PELA_TRAVA):
+            agora = self._ler_estado()
+            if self._em_duvida or agora != (self._n, self._chave):
+                self._n, self._chave = agora
                 self._retomar()
             linha, selo = selar(self._chave, self._n, evento)
             # Falhou daqui até trocar a chave, não se sabe o que ficou no disco: a próxima chamada confere.
@@ -181,6 +186,12 @@ class Trilha:
             self._avancar()
             self._em_duvida = False
             return ancora
+
+    def _ler_estado(self) -> tuple[int, bytes]:
+        numero, _, chave = self._estado.read_text(encoding="utf-8").strip().partition(":")
+        if not re.fullmatch(r"[1-9]\d{0,17}", numero):
+            raise ValueError("estado da trilha em formato inválido")
+        return int(numero), _ler_chave(chave)
 
     def _avancar(self) -> None:
         n, chave = self._n + 1, proxima(self._chave)
